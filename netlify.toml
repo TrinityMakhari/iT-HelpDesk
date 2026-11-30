@@ -1,3 +1,4 @@
-# Netlify: this folder is a ready-made website. No build step is needed.
+# Netlify: static pages live in public/; a small Netlify Server (netlify/server)
+# answers /api/* and keeps one shared copy of the helpdesk data in Netlify Database.
 [build]
-  publish = "."
+  publish = "public"
