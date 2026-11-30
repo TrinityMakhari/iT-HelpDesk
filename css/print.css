@@ -1,0 +1,24 @@
+/* Printable job card */
+body.jobcard-page { background: #e9edf3; }
+.toolbar { max-width: 820px; margin: 20px auto 0; display: flex; gap: 10px; justify-content: flex-end; }
+.jobcard { max-width: 820px; margin: 14px auto 40px; background: #fff; color: #111; padding: 36px 40px; border-radius: 6px; box-shadow: 0 4px 20px rgba(0, 0, 0, .12); font-size: 13.5px; }
+.jc-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1f5eff; padding-bottom: 14px; margin-bottom: 18px; }
+.jc-head h1 { font-size: 22px; }
+.jc-head .no { font-family: var(--mono); font-size: 18px; font-weight: 700; text-align: right; }
+.jc-grid { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #ccd3de; border-radius: 6px; overflow: hidden; }
+.jc-grid div { padding: 8px 12px; border-bottom: 1px solid #e2e7ef; }
+.jc-grid div:nth-child(odd) { border-right: 1px solid #e2e7ef; }
+.jc-grid b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #5b667a; }
+.jc-sec { margin-top: 18px; }
+.jc-sec h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #5b667a; margin-bottom: 6px; }
+.jc-box { border: 1px solid #ccd3de; border-radius: 6px; padding: 10px 12px; min-height: 60px; white-space: pre-wrap; }
+.jc-lines { border: 1px solid #ccd3de; border-radius: 6px; height: 110px; background: repeating-linear-gradient(#fff 0 26px, #e2e7ef 26px 27px); }
+.jc-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 34px; }
+.jc-sign div { border-top: 1px solid #333; padding-top: 6px; font-size: 12px; color: #444; }
+@media print {
+  body.jobcard-page { background: #fff; }
+  .jobcard { box-shadow: none; margin: 0; padding: 0; max-width: none; }
+}
+
+.jc-title { display: flex; gap: 14px; align-items: center; }
+.jc-logo img { display: block; height: 56px; width: auto; max-width: 160px; object-fit: contain; }

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create account · DoE IT Helpdesk</title>
+  <script src="mock.js"></script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="js/theme.js"></script>
+  <script type="module" src="js/auth.js"></script>
+</head>
+<body data-page="register">
+<div class="auth">
+  <aside class="auth-side" id="side"></aside>
+  <main class="auth-main">
+    <div class="auth-box">
+      <h2>Create your account</h2>
+      <p class="lead">For Department employees only. We check your work email and staff number against the Department's employee records.</p>
+      <ol class="steps" id="steps"><li class="on">Verify you work here</li><li>Set your password</li></ol>
+      <div id="msg"></div>
+
+      <form id="verify" method="post" novalidate>
+        <div class="field"><label for="email">Work email <span class="req">*</span></label>
+          <input class="input" id="email" name="email" type="email" autocomplete="email" required maxlength="160">
+          <div class="hint" id="domain-hint">Personal emails (Gmail, Outlook…) are not accepted.</div></div>
+        <div class="field"><label for="staffNumber">Staff / Persal number <span class="req">*</span></label>
+          <input class="input" id="staffNumber" name="staffNumber" required maxlength="30" autocomplete="off">
+          <div class="hint">Exactly as it appears on your payslip or staff card.</div></div>
+        <button class="btn primary block" type="submit" id="verify-btn" disabled>Check my details</button>
+      </form>
+
+      <form id="form" class="hidden" method="post" novalidate>
+        <div class="verified" id="who"></div>
+        <div class="grid g2">
+          <div class="field"><label for="phone">Phone / extension</label>
+            <input class="input" id="phone" name="phone" autocomplete="tel" maxlength="30"></div>
+          <div class="field"><label for="location">Office / location</label>
+            <input class="input" id="location" name="location" maxlength="120" placeholder="e.g. Block B, Office 12"></div>
+        </div>
+        <div class="field"><label for="password">Password <span class="req">*</span></label>
+          <input class="input" id="password" name="password" type="password" autocomplete="new-password" required maxlength="64">
+          <div id="strength"></div></div>
+        <div class="field"><label for="confirm">Confirm password <span class="req">*</span></label>
+          <input class="input" id="confirm" name="confirm" type="password" autocomplete="new-password" required maxlength="64"></div>
+        <div class="row">
+          <button class="btn" type="button" id="back">Back</button>
+          <button class="btn primary grow" type="submit" id="submit" disabled>Create account</button>
+        </div>
+      </form>
+      <p class="mt center muted">Already have an account? <a href="login.html">Log in</a></p>
+      <p class="center subtle">Not on the employee records? Contact HR or the IT office.</p>
+    </div>
+  </main>
+</div>
+</body>
+</html>

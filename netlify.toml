@@ -1,0 +1,3 @@
+# Netlify: this folder is a ready-made website. No build step is needed.
+[build]
+  publish = "."

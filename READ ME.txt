@@ -1,0 +1,10 @@
+DoE IT Helpdesk - ONLINE EDITION (for Netlify, Vercel or Cloudflare Pages)
+
+This folder is a ready-made website. Drag the WHOLE folder onto
+https://app.netlify.com/drop  and you get a link.
+
+It runs completely in the visitor's browser: every visitor gets their own
+fresh copy of the system, saved in their own browser. For the real shared
+system with a database, run "START HELPDESK" from the Easy package.
+
+First login:  admin@edu.limpopo.gov.za  /  ChangeMe@2026
