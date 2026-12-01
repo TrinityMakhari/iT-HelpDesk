@@ -3,3 +3,10 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: same-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+/app.html
+  X-Robots-Tag: noindex
+/print.html
+  X-Robots-Tag: noindex
+/reset.html
+  X-Robots-Tag: noindex

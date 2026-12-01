@@ -1,12 +1,22 @@
 // Knowledge base (self-help articles).
-import { get, post, put, del, qs } from '../api.js';
+import { api, get, post, put, del, qs } from '../api.js';
 import { $, $$, esc, icon, fmtDate, markdown, toast, emptyState, debounce, formData, busy, confirmBox } from '../ui.js';
+
+// The first built-in picture of an article, used as its card picture.
+const firstPicture = (body) => { const m = String(body || '').match(/!\[[^\]]*\]\((kb\/[\w.-]+\.(?:png|jpe?g|webp|svg))\)/); return m ? m[1] : ''; };
+
+/** Pictures uploaded in the editor are stored with the article data; load them into the page. */
+export async function loadPictures(root) {
+  for (const img of root.querySelectorAll('img[data-kbimg]')) {
+    try { img.src = (await get('/api/kb/images/' + img.dataset.kbimg)).src; } catch { img.alt = 'Picture not available'; }
+  }
+}
 
 export async function renderList(view, ctx) {
   const q = ctx.query;
   const list = await get('/api/kb' + qs({ q: q.q, categoryId: q.categoryId }));
   view.innerHTML = `
-    <div class="page-head"><div><h1>Help articles</h1><p>Step-by-step guides to fix common problems yourself — often faster than waiting for a technician.</p></div>
+    <div class="page-head"><div><h1>Help articles</h1><p>Step-by-step guides to fix common problems yourself, often faster than waiting for a technician.</p></div>
       ${ctx.isIT ? `<a class="btn primary" href="#/kb/new">${icon('plus')}New article</a>` : ''}</div>
     <div class="card card-pad mb">
       <div class="input-icon">${icon('search')}<input class="input" id="kbq" value="${esc(q.q || '')}" placeholder="Search e.g. printer, password, Wi-Fi, Outlook…"></div>
@@ -14,6 +24,7 @@ export async function renderList(view, ctx) {
     </div>
     ${list.length ? `<div class="grid g3">${list.map((a) => `
       <a class="card kb-card" href="#/kb/${a.id}">
+        ${firstPicture(a.body) ? `<img class="kb-thumb" src="${esc(firstPicture(a.body))}" alt="" loading="lazy">` : ''}
         <div class="row between"><span class="tag">${esc(a.category || 'General')}</span>${a.published ? '' : '<span class="tag">Draft</span>'}</div>
         <h3>${esc(a.title)}</h3><p class="muted">${esc(a.summary || '')}</p>
         <span class="subtle row gap-sm">${icon('eye', 'sm')}${a.views} views · ${icon('thumb', 'sm')}${a.helpfulVotes}</span>
@@ -36,7 +47,7 @@ export async function renderArticle(view, ctx) {
         <h1 class="mt-sm">${esc(a.title)}</h1>
         <p class="subtle">Updated ${esc(fmtDate(a.updatedAt))}${a.author ? ' · by ' + esc(a.author) : ''} · ${a.views} views</p>
         ${a.summary ? `<p class="muted">${esc(a.summary)}</p>` : ''}
-        <div class="article mt">${markdown(a.body)}</div>
+        <div class="article mt" id="article-body">${markdown(a.body)}</div>
       </article>
       <aside class="stack">
         <div class="card card-pad"><h3>Did this help?</h3><p class="muted">Let us know so we can improve our guides.</p>
@@ -46,6 +57,7 @@ export async function renderArticle(view, ctx) {
           ${a.tags ? `<p class="subtle mt">Keywords: ${esc(a.tags)}</p>` : ''}</div>` : ''}
       </aside>
     </div>`;
+  loadPictures($('#article-body', view));
   $('#yes', view).addEventListener('click', async (e) => {
     await post(`/api/kb/${a.id}/helpful`);
     e.target.closest('.card').innerHTML = `<h3>${icon('checkCircle')} Great!</h3><p class="muted">Thanks for the feedback.</p>`;
@@ -72,13 +84,33 @@ export async function renderEdit(view, ctx) {
       </div>
       <div class="field"><label>Short summary</label><input class="input" name="summary" maxlength="300" value="${esc(a.summary || '')}"></div>
       <div class="field"><label>Article text <span class="req">*</span></label>
-        <textarea class="input mono" name="body" rows="16" maxlength="10000">${esc(a.body)}</textarea>
-        <div class="hint">Formatting: <span class="mono">## Heading</span>, <span class="mono">1. numbered</span>, <span class="mono">- bullet</span>, <span class="mono">**bold**</span></div></div>
+        <textarea class="input mono" name="body" rows="16" maxlength="20000">${esc(a.body)}</textarea>
+        <div class="row between mt-sm wrap"><div class="hint">Formatting: <span class="mono">## Heading</span>, <span class="mono">1. numbered</span>, <span class="mono">- bullet</span>, <span class="mono">**bold**</span>, picture: <span class="mono">![caption](img:…)</span></div>
+          <label class="btn sm">${icon('image', 'sm')}Insert picture<input type="file" id="pic" accept="image/png,image/jpeg" hidden></label></div>
+        <div class="hint">Use your own screenshots or photos of the Department's equipment. Pictures are made smaller automatically.</div></div>
       <div class="field"><label>Search keywords</label><input class="input" name="tags" maxlength="255" value="${esc(a.tags || '')}" placeholder="comma separated, e.g. printer, print, toner">
         <div class="hint">These help the system suggest this article when employees type a new ticket.</div></div>
       <label class="check"><input type="checkbox" name="published" ${a.published ? 'checked' : ''}> Published (visible to employees)</label>
       <div class="row between mt"><a class="btn ghost" href="${id ? '#/kb/' + id : '#/kb'}">Cancel</a><button class="btn primary" id="save">${icon('check')}Save article</button></div>
     </form>`;
+  $('#pic', view).addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const blob = await shrink(file);
+      const fd = new FormData();
+      fd.append('file', blob, 'picture.jpg');
+      const r = await api('/api/kb/images', { method: 'POST', form: fd });
+      const ta = $('textarea[name=body]', view);
+      const at = ta.selectionStart || ta.value.length;
+      const line = `\n![Describe what the picture shows](${r.ref})\n`;
+      ta.value = ta.value.slice(0, at) + line + ta.value.slice(at);
+      ta.focus();
+      ta.setSelectionRange(at + 3, at + 3 + 'Describe what the picture shows'.length);
+      toast('Picture added, type a short caption for it');
+    } catch (ex) { toast(ex.message, 'error'); }
+  });
   $('#f', view).addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = formData(e.target);
@@ -94,5 +126,24 @@ export async function renderEdit(view, ctx) {
       $('#err', view).classList.remove('hidden');
       busy(btn, false);
     }
+  });
+}
+
+/** Make a photo or screenshot at most 1200 pixels wide and save it as a JPG, so articles load quickly. */
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1200 / img.width);
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read the picture.'))), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => reject(new Error('Could not read the picture. Use a PNG or JPG file.'));
+    img.src = URL.createObjectURL(file);
   });
 }

@@ -44,7 +44,7 @@ export async function renderList(view, ctx) {
       ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Asset</th><th>Type</th><th>Assigned to</th><th>Location</th><th>Status</th><th class="right">Tickets</th></tr></thead>
         <tbody>${list.map((a) => `<tr class="link" data-id="${a.id}">
           <td><div class="row"><span class="ic-box tone-blue">${icon(typeIcon(a.type))}</span><div><b class="mono">${esc(a.assetTag)}</b><div class="t-sub">${esc(a.makeModel || '')}</div></div></div></td>
-          <td>${esc(a.type)}</td><td>${a.assignedTo ? esc(a.assignedTo.name) : '<span class="subtle">Shared</span>'}</td><td>${esc(a.location || '—')}</td>
+          <td>${esc(a.type)}</td><td>${a.assignedTo ? esc(a.assignedTo.name) : '<span class="subtle">Shared</span>'}</td><td>${esc(a.location || 'N/A')}</td>
           <td><span class="tag">${esc(nice(a.status))}</span></td>
           <td class="right">${a.ticketCount >= 3 ? `<span class="pill p-HIGH" title="Many tickets - check for a recurring fault">${a.ticketCount}</span>` : a.ticketCount}</td></tr>`).join('')}</tbody></table></div>`
         : emptyState('box', 'No assets found', 'Add the department\'s IT equipment to track repairs per device.')}
@@ -70,8 +70,8 @@ export async function renderDetail(view, ctx) {
       </div>
       <div class="card card-pad"><h3 class="mb">Details</h3><dl class="kv">
         <dt>Status</dt><dd>${esc(nice(a.status))}</dd><dt>Assigned to</dt><dd>${a.assignedTo ? esc(a.assignedTo.name) : 'Shared'}</dd>
-        <dt>Location</dt><dd>${esc(a.location || '—')}</dd><dt>Serial</dt><dd class="mono">${esc(a.serialNumber || '—')}</dd>
-        <dt>Purchased</dt><dd>${a.purchaseDate ? esc(fmtDate(a.purchaseDate)) : '—'}</dd><dt>Notes</dt><dd>${esc(a.notes || '—')}</dd></dl></div>
+        <dt>Location</dt><dd>${esc(a.location || 'N/A')}</dd><dt>Serial</dt><dd class="mono">${esc(a.serialNumber || 'N/A')}</dd>
+        <dt>Purchased</dt><dd>${a.purchaseDate ? esc(fmtDate(a.purchaseDate)) : 'N/A'}</dd><dt>Notes</dt><dd>${esc(a.notes || 'N/A')}</dd></dl></div>
     </div>`;
   $('#edit', view).addEventListener('click', () => assetForm(a, () => renderDetail(view, ctx)));
   $('#del', view)?.addEventListener('click', async () => {

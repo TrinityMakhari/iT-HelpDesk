@@ -2,3 +2,6 @@
 # answers /api/* and keeps one shared copy of the helpdesk data in Netlify Database.
 [build]
   publish = "public"
+  # Writes the site address (custom domain) into canonical/Open Graph tags, robots.txt and sitemap.xml.
+  command = "node scripts/seo-build.mjs"
+

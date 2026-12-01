@@ -68,7 +68,7 @@ export async function renderList(view, ctx) {
             <td>${slaBadge(t)}</td>
             <td class="nowrap subtle">${esc(ago(t.updatedAt))}</td>
           </tr>`).join('')}</tbody></table></div>
-        <div class="pager"><span>Showing ${data.page * data.size + 1}–${data.page * data.size + data.items.length} of ${data.total}</span>
+        <div class="pager"><span>Showing ${data.page * data.size + 1} to ${data.page * data.size + data.items.length} of ${data.total}</span>
           <div class="row"><button class="btn sm" id="prev" ${data.page === 0 ? 'disabled' : ''}>${icon('left', 'sm')}Previous</button>
           <button class="btn sm" id="next" ${data.page + 1 >= data.totalPages ? 'disabled' : ''}>Next${icon('right', 'sm')}</button></div></div>`
       : emptyState('search', 'No tickets found', q.q || q.status ? 'Try changing the filters.' : 'Nothing here yet.',
@@ -139,7 +139,7 @@ export async function renderNew(view, ctx) {
           <div class="card-body" id="suggest"><p class="subtle">Start typing your problem and we will suggest help articles that might fix it straight away.</p></div></div>
         <div class="card card-pad"><h3 class="mb">${icon('clock')} Our response targets</h3>
           <div class="kv">${['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].filter((p) => sla[p]).map((p) => `<dt>${priorityPill(p)}</dt><dd>Reply within ${esc(minutesLabel(sla[p].responseMinutes))}<br><span class="subtle">Fixed within ${esc(minutesLabel(sla[p].resolveMinutes))}</span></dd>`).join('')}</div>
-          <p class="subtle mt">Working hours: Mon–Fri 07:30–16:30</p></div>
+          <p class="subtle mt">Working hours: Monday to Friday, 07:30 to 16:30</p></div>
       </aside>
     </div>`;
 
@@ -181,7 +181,7 @@ export async function renderNew(view, ctx) {
       ${r.because && r.because.length ? `<div class="smart-why">Because you mentioned: ${r.because.map((w) => `<span class="chip">${esc(w)}</span>`).join('')}${pr.reason ? ` · <span class="subtle">${esc(pr.reason)}</span>` : ''}</div>` : ''}
       ${!catApplied || !prioApplied ? `<button type="button" class="btn sm" id="smart-apply">${icon('sparkles', 'sm')}Use these suggestions</button>` : ''}
       ${r.myOpenSimilar && r.myOpenSimilar.length ? `<div class="smart-warn">${icon('alert', 'sm')}<span>You already have an open ticket that looks the same: ${r.myOpenSimilar.map((x) => `<a href="#/tickets/${x.id}">${esc(x.number)}</a>`).join(', ')}. Add a comment there instead of logging a new one.</span></div>` : ''}
-      ${r.similarOthers > 0 ? `<div class="smart-info">${icon('radar', 'sm')}<span><b>${r.similarOthers} colleague${r.similarOthers === 1 ? '' : 's'}</b> reported something similar in the last 24 hours. IT may already be working on it — you can still submit your ticket.</span></div>` : ''}`;
+      ${r.similarOthers > 0 ? `<div class="smart-info">${icon('radar', 'sm')}<span><b>${r.similarOthers} colleague${r.similarOthers === 1 ? '' : 's'}</b> reported something similar in the last 24 hours. IT may already be working on it, you can still submit your ticket.</span></div>` : ''}`;
     const btn = $('#smart-apply', smartPanel);
     if (btn) btn.addEventListener('click', () => { pickCat(c.id); pickPrio(pr.value); manualCat = true; manualPrio = true; drawSmart(lastSmart); });
   };
@@ -208,7 +208,7 @@ export async function renderNew(view, ctx) {
     sel.innerHTML = '<option value="">Not sure / not listed</option>';
     try {
       const list = await get('/api/assets/mine' + (userId ? '?userId=' + userId : ''));
-      sel.innerHTML += list.map((a) => `<option value="${a.id}">${esc(a.assetTag)} — ${esc(a.makeModel || a.type)}</option>`).join('');
+      sel.innerHTML += list.map((a) => `<option value="${a.id}">${esc(a.assetTag)} · ${esc(a.makeModel || a.type)}</option>`).join('');
       if (list.length === 1) sel.value = list[0].id;
     } catch { /* ignore */ }
   };
@@ -352,7 +352,7 @@ export async function renderDetail(view, ctx) {
     if (p.canLogTime) actions.push(`<button class="btn" data-act="time">${icon('clock', 'sm')}Log time</button>`);
     if (p.canMerge) actions.push(`<button class="btn ghost" data-act="merge">${icon('merge', 'sm')}Merge duplicate</button>`);
     if (p.canConfirm) actions.push(`<button class="btn success" data-act="confirm">${icon('check', 'sm')}Yes, it is fixed</button>`);
-    if (p.canReopen) actions.push(`<button class="btn" data-act="reopen">${icon('reopen', 'sm')}Not fixed – reopen</button>`);
+    if (p.canReopen) actions.push(`<button class="btn" data-act="reopen">${icon('reopen', 'sm')}Not fixed? Reopen</button>`);
     if (p.canCancel) actions.push(`<button class="btn ghost" data-act="cancel">${icon('x', 'sm')}Cancel ticket</button>`);
     if (ctx.isIT) actions.push(`<a class="btn ghost" href="print.html?id=${s.id}" target="_blank" rel="noopener">${icon('printer', 'sm')}Job card</a>`);
 
@@ -417,10 +417,10 @@ export async function renderDetail(view, ctx) {
           <div class="card card-pad"><h3 class="mb">Details</h3>
             <dl class="kv">
               <dt>Requester</dt><dd>${esc(t.requesterInfo.name)}<br><span class="subtle">${esc(t.requesterInfo.email)}</span></dd>
-              <dt>Department</dt><dd>${esc(t.requesterInfo.department || '—')}</dd>
-              <dt>Location</dt><dd>${esc(s.location || '—')}</dd>
-              <dt>Contact</dt><dd>${esc(t.contactPhone || '—')}</dd>
-              <dt>Device</dt><dd>${t.asset ? (ctx.isIT ? `<a href="#/assets/${t.asset.id}">${esc(t.asset.assetTag)}</a>` : esc(t.asset.assetTag)) + `<br><span class="subtle">${esc(t.asset.makeModel || t.asset.type)}</span>` : '—'}</dd>
+              <dt>Department</dt><dd>${esc(t.requesterInfo.department || 'N/A')}</dd>
+              <dt>Location</dt><dd>${esc(s.location || 'N/A')}</dd>
+              <dt>Contact</dt><dd>${esc(t.contactPhone || 'N/A')}</dd>
+              <dt>Device</dt><dd>${t.asset ? (ctx.isIT ? `<a href="#/assets/${t.asset.id}">${esc(t.asset.assetTag)}</a>` : esc(t.asset.assetTag)) + `<br><span class="subtle">${esc(t.asset.makeModel || t.asset.type)}</span>` : 'N/A'}</dd>
               <dt>Category</dt><dd>${esc(s.category)}</dd>
               <dt>Created</dt><dd>${esc(fmtDateTime(s.createdAt))}</dd>
               ${s.resolvedAt ? `<dt>Resolved</dt><dd>${esc(fmtDateTime(s.resolvedAt))}</dd>` : ''}
@@ -459,7 +459,7 @@ export async function renderDetail(view, ctx) {
               ${f.notes && f.notes.length ? `<ul class="ts-notes">${f.notes.map((n) => `<li>${icon('lock', 'sm')}${esc(n)}</li>`).join('')}</ul>` : ''}
               <div class="subtle">From <a href="#/tickets/${f.id}">${esc(f.number)}</a> · ${f.similarity}% similar${f.by ? ' · by ' + esc(f.by) : ''}${f.hours != null ? ` · fixed in ${took(f.hours)}` : ''}${f.rootCause ? ' · cause: ' + esc(f.rootCause) : ''}${f.confirmed ? ' · <span class="ok-note">confirmed by employee</span>' : ''}<span class="stars-txt">${stars(f.rating)}</span></div></div>
               ${canResolve ? `<button class="btn sm" data-usefix="${i}">${icon('check', 'sm')}Use this fix</button>` : ''}</div></div>`).join('')
-            : '<p class="subtle">No similar tickets have been solved here yet. Follow the guide below — when you resolve this ticket, Smart Assist learns your fix for next time.</p>'}
+            : '<p class="subtle">No similar tickets have been solved here yet. Follow the guide below, when you resolve this ticket, Smart Assist learns your fix for next time.</p>'}
         </div>
         ${causes.length || (g && g.causes.length) ? `<div class="ts-sec"><b>${icon('search', 'sm')}Likely causes</b><div class="ts-causes">
           ${causes.length ? causes.map((c) => `<span class="chip strong">${esc(c.cause)} <span class="subtle">${c.percent}%</span></span>`).join('') + '<span class="subtle"> from past tickets</span>'
@@ -486,11 +486,11 @@ export async function renderDetail(view, ctx) {
       const lines = g.steps.map((st, i) => `${done(i) ? '[x]' : '[ ]'} ${i + 1}. ${st}`);
       const r = $('#reply', view), chk = $('#internal', view);
       if (!r) return;
-      r.value = `Troubleshooting checklist – ${g.title}\n` + lines.join('\n');
+      r.value = `Troubleshooting checklist: ${g.title}\n` + lines.join('\n');
       if (chk && !chk.checked) { chk.checked = true; chk.dispatchEvent(new Event('change')); }
       r.focus();
       r.scrollIntoView({ block: 'center' });
-      toast('Checklist copied into an internal note – add your findings and click Send');
+      toast('Checklist copied into an internal note, add your findings and click Send');
     });
   }
 
@@ -581,13 +581,13 @@ export async function renderDetail(view, ctx) {
         title: 'Resolve ticket', submitText: 'Mark as resolved', submitClass: 'success',
         body: `<div class="field"><label>What did you do to fix it? <span class="req">*</span></label>
             <textarea class="input" name="resolutionNotes" rows="4" maxlength="3000" placeholder="The employee will see this.">${esc(pf.text || '')}</textarea>
-            ${pf.text ? `<div class="hint">${icon('sparkles', 'sm')} Filled in from a similar solved ticket — edit it to match what you actually did.</div>` : ''}</div>
+            ${pf.text ? `<div class="hint">${icon('sparkles', 'sm')} Filled in from a similar solved ticket, edit it to match what you actually did.</div>` : ''}</div>
           <div class="field"><label>Root cause</label><select class="input" name="rootCause"><option value="">Choose…</option>
             ${causesList.map((r) => `<option ${pf.cause === r ? 'selected' : ''}>${r}</option>`).join('')}</select>
             <div class="hint">Helps find recurring problems in reports.</div></div>`,
         onSubmit: async (f, close) => {
           const d = formData(f);
-          await run(() => post(`/api/tickets/${id}/status`, { version: t.version, status, resolutionNotes: d.resolutionNotes, rootCause: d.rootCause }), 'Ticket resolved — the employee has been notified');
+          await run(() => post(`/api/tickets/${id}/status`, { version: t.version, status, resolutionNotes: d.resolutionNotes, rootCause: d.rootCause }), 'Ticket resolved, the employee has been notified');
           close();
         },
       });
@@ -628,7 +628,7 @@ export async function renderDetail(view, ctx) {
       let assetOptions = '<option value="">None</option>';
       try {
         const list = await get('/api/assets');
-        assetOptions += list.map((a) => `<option value="${a.id}" ${t.asset && t.asset.id === a.id ? 'selected' : ''}>${esc(a.assetTag)} — ${esc(a.makeModel || a.type)}${a.assignedTo ? ' (' + esc(a.assignedTo.name) + ')' : ''}</option>`).join('');
+        assetOptions += list.map((a) => `<option value="${a.id}" ${t.asset && t.asset.id === a.id ? 'selected' : ''}>${esc(a.assetTag)} · ${esc(a.makeModel || a.type)}${a.assignedTo ? ' (' + esc(a.assignedTo.name) + ')' : ''}</option>`).join('');
       } catch { /* ignore */ }
       modal({
         title: 'Edit ticket', submitText: 'Save changes',
@@ -674,7 +674,7 @@ export async function renderDetail(view, ctx) {
       onSubmit: async (f, close) => {
         const d = formData(f);
         if (!d.reason) throw new Error('Tell us what is still wrong.');
-        await run(() => post(`/api/tickets/${id}/reopen`, { reason: d.reason }), 'Ticket reopened — the technician has been notified');
+        await run(() => post(`/api/tickets/${id}/reopen`, { reason: d.reason }), 'Ticket reopened, the technician has been notified');
         close();
       },
     }),

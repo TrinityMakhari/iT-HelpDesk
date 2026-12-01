@@ -5,7 +5,7 @@ import { $, $$, esc, icon, avatar, barList, trendChart, donut, applyWidths, empt
 export async function renderWorkload(view, ctx) {
   const rows = await get('/api/workload');
   view.innerHTML = `
-    <div class="page-head"><div><h1>Technician workload</h1><p>See who is busy, who has capacity, and where tickets are overdue — so work can be shared fairly.</p></div>
+    <div class="page-head"><div><h1>Technician workload</h1><p>See who is busy, who has capacity, and where tickets are overdue, so work can be shared fairly.</p></div>
       <a class="btn primary" href="#/tickets?scope=unassigned">${icon('inbox')}Unassigned tickets</a></div>
     ${rows.length ? `<div class="grid g3">${rows.map((w) => `
       <div class="card tech-card">
@@ -20,9 +20,9 @@ export async function renderWorkload(view, ctx) {
         <dl class="kv mt">
           <dt>Resolved this week</dt><dd>${w.resolvedThisWeek}</dd>
           <dt>Resolved (30 days)</dt><dd>${w.resolved30}</dd>
-          <dt>Avg. resolve time</dt><dd>${w.avgResolutionHours ? w.avgResolutionHours + ' h' : '—'}</dd>
-          <dt>SLA met (30 days)</dt><dd>${w.slaCompliance30 == null ? '—' : w.slaCompliance30 + '%'}</dd>
-          <dt>Rating</dt><dd>${w.avgRating ? `${starsHtml(w.avgRating)} ${w.avgRating}` : '—'}</dd>
+          <dt>Avg. resolve time</dt><dd>${w.avgResolutionHours ? w.avgResolutionHours + ' h' : 'N/A'}</dd>
+          <dt>SLA met (30 days)</dt><dd>${w.slaCompliance30 == null ? 'N/A' : w.slaCompliance30 + '%'}</dd>
+          <dt>Rating</dt><dd>${w.avgRating ? `${starsHtml(w.avgRating)} ${w.avgRating}` : 'N/A'}</dd>
         </dl>
         <a class="btn sm block mt" href="#/tickets?scope=all&assigneeId=${w.id}&status=active">View tickets</a>
       </div>`).join('')}</div>` : `<div class="card">${emptyState('users', 'No technicians', 'Add users with the Technician role.')}</div>`}`;
@@ -46,7 +46,7 @@ export async function renderReports(view, ctx) {
   const recurringCount = rec.assets.length + rec.locations.length + rec.users.length;
 
   view.innerHTML = `
-    <div class="page-head"><div><h1>Reports & analysis</h1><p>${esc(fmtDate(r.from))} – ${esc(fmtDate(r.to))}</p></div>
+    <div class="page-head"><div><h1>Reports & analysis</h1><p>${esc(fmtDate(r.from))} to ${esc(fmtDate(r.to))}</p></div>
       <div class="row wrap no-print">
         ${presets().map(([l, f, to]) => `<button class="chip ${r.from === f && r.to === to ? 'active' : ''}" data-f="${f}" data-t="${to}">${l}</button>`).join('')}
         <input class="input date-input" type="date" id="from" value="${esc(r.from)}"><input class="input date-input" type="date" id="to" value="${esc(r.to)}">
@@ -54,14 +54,14 @@ export async function renderReports(view, ctx) {
         <a class="btn" href="/api/reports/export${qs({ from: r.from, to: r.to })}">${icon('download', 'sm')}Excel</a>
         <button class="btn primary" id="print">${icon('printer', 'sm')}Print / PDF</button>
       </div></div>
-    <div class="print-only"><h2>DoE IT Helpdesk — Support report</h2><p>Period ${esc(r.from)} to ${esc(r.to)} · generated ${esc(new Date().toLocaleString())}</p></div>
+    <div class="print-only"><h2>DoE IT Helpdesk: Support report</h2><p>Period ${esc(r.from)} to ${esc(r.to)} · generated ${esc(new Date().toLocaleString())}</p></div>
     <div class="stats">
       ${kpi('blue', 'plus', t.created, 'Tickets logged')}
       ${kpi('green', 'checkCircle', t.resolved, 'Tickets resolved')}
-      ${kpi('green', 'shield', t.slaCompliance == null ? '—' : t.slaCompliance + '%', 'Resolved within SLA')}
+      ${kpi('green', 'shield', t.slaCompliance == null ? 'N/A' : t.slaCompliance + '%', 'Resolved within SLA')}
       ${kpi('teal', 'clock', t.avgResolutionHours + ' h', 'Average time to resolve')}
       ${kpi('purple', 'message', t.avgFirstResponseMinutes + ' min', 'Avg. first response (working)')}
-      ${kpi('amber', 'star', t.satisfaction == null ? '—' : t.satisfaction + ' / 5', `Satisfaction (${t.ratings} ratings)`)}
+      ${kpi('amber', 'star', t.satisfaction == null ? 'N/A' : t.satisfaction + ' / 5', `Satisfaction (${t.ratings} ratings)`)}
       ${kpi('red', 'alert', t.overdueNow, 'Overdue right now')}
       ${kpi('gray', 'inbox', t.activeNow, 'Active right now')}
     </div>
@@ -77,9 +77,9 @@ export async function renderReports(view, ctx) {
     <div class="card mt"><div class="card-head"><h3>${icon('gauge')}Technician performance</h3></div>
       ${r.byTechnician.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Technician</th><th class="right">Assigned</th><th class="right">Resolved</th><th class="right">Avg. hours</th><th>SLA met</th><th>Rating</th></tr></thead>
         <tbody>${r.byTechnician.map((x) => `<tr><td><div class="row">${avatar(x.name, 'sm')}<b>${esc(x.name)}</b></div></td><td class="right">${x.assigned}</td><td class="right">${x.resolved}</td>
-          <td class="right">${x.avgResolutionHours || '—'}</td>
-          <td>${x.slaCompliance == null ? '—' : `<div class="row"><div class="load grow ${x.slaCompliance < 70 ? 'high' : x.slaCompliance < 90 ? 'mid' : ''}"><span data-w="${x.slaCompliance}"></span></div><span class="nowrap">${x.slaCompliance}%</span></div>`}</td>
-          <td>${x.avgRating ? `${starsHtml(x.avgRating)} ${x.avgRating}` : '—'}</td></tr>`).join('')}</tbody></table></div>` : emptyState('gauge', 'No assigned tickets in this period')}
+          <td class="right">${x.avgResolutionHours || 'N/A'}</td>
+          <td>${x.slaCompliance == null ? 'N/A' : `<div class="row"><div class="load grow ${x.slaCompliance < 70 ? 'high' : x.slaCompliance < 90 ? 'mid' : ''}"><span data-w="${x.slaCompliance}"></span></div><span class="nowrap">${x.slaCompliance}%</span></div>`}</td>
+          <td>${x.avgRating ? `${starsHtml(x.avgRating)} ${x.avgRating}` : 'N/A'}</td></tr>`).join('')}</tbody></table></div>` : emptyState('gauge', 'No assigned tickets in this period')}
     </div>
     <div class="grid g3 mt">
       <div class="card"><div class="card-head"><h3>${icon('star')}Satisfaction ratings</h3></div><div class="card-body">${barList(r.ratings, { tone: 'green' })}</div></div>

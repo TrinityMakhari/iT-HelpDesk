@@ -3,9 +3,34 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Create account · DoE IT Helpdesk</title>
-  <script src="js/online.js"></script>
+  <!-- seo -->
+  <title>Create an account · DoE IT Helpdesk</title>
+  <meta name="description" content="Department employees can create an IT Helpdesk account with their work email and Persal number.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="__SITE_URL__/register.html">
+  <meta name="theme-color" content="#0b1730">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DoE IT Helpdesk">
+  <meta property="og:locale" content="en_ZA">
+  <meta property="og:title" content="Create an account · DoE IT Helpdesk">
+  <meta property="og:description" content="Department employees can create an IT Helpdesk account with their work email and Persal number.">
+  <meta property="og:url" content="__SITE_URL__/register.html">
+  <meta property="og:image" content="__SITE_URL__/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="DoE IT Helpdesk: report IT problems in seconds and track every fix">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Create an account · DoE IT Helpdesk">
+  <meta name="twitter:description" content="Department employees can create an IT Helpdesk account with their work email and Persal number.">
+  <meta name="twitter:image" content="__SITE_URL__/og-image.png">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <script src="js/site-config.js"></script>
+  <script src="js/site.js" defer></script>
+  <!-- /seo -->
+  <script src="js/online.js"></script>
   <link rel="stylesheet" href="css/app.css">
   <script src="js/theme.js"></script>
   <script type="module" src="js/auth.js"></script>
@@ -38,6 +63,13 @@
           <div class="field"><label for="location">Office / location</label>
             <input class="input" id="location" name="location" maxlength="120" placeholder="e.g. Block B, Office 12"></div>
         </div>
+        <div class="field"><label for="requestedRole">Account type <span class="req">*</span></label>
+          <select class="input" id="requestedRole" name="requestedRole">
+            <option value="EMPLOYEE" selected>Employee: report and track my own IT problems</option>
+            <option value="TECHNICIAN">Technician: I work in IT and fix problems</option>
+            <option value="SUPERVISOR">Supervisor: I oversee the IT technicians</option>
+          </select>
+          <div class="hint">The System Administrator checks every account and confirms the access level before you can log in.</div></div>
         <div class="field"><label for="password">Password <span class="req">*</span></label>
           <input class="input" id="password" name="password" type="password" autocomplete="new-password" required maxlength="64">
           <div id="strength"></div></div>

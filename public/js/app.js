@@ -1,6 +1,6 @@
 // Application shell: navigation, router, notifications, search, idle logout.
-import { api, get, post } from './api.js';
-import { $, $$, esc, icon, avatar, nice, ago, toast, modal, applyLogo } from './ui.js';
+import { api, get, post, deviceInfo } from './api.js';
+import { $, $$, esc, icon, avatar, nice, ago, toast, modal, applyLogo, notice } from './ui.js';
 import * as dashboard from './pages/dashboard.js';
 import * as tickets from './pages/tickets.js';
 import * as kb from './pages/kb.js';
@@ -8,16 +8,30 @@ import * as assets from './pages/assets.js';
 import * as manage from './pages/manage.js';
 import * as reports from './pages/reports.js';
 import * as profile from './pages/profile.js';
+import * as oversight from './pages/oversight.js';
+import * as devices from './pages/devices.js';
 
 const ctx = { me: null, meta: null };
 const IDLE_WARN = 18 * 60 * 1000, IDLE_LOGOUT = 20 * 60 * 1000;
 let lastActivity = Date.now(), warned = null, current = null, refreshing = false, navId = 0;
 // Screens that update themselves every 30 seconds (live data).
-const LIVE = ['/dashboard', '/tickets', '/tickets/:id', '/workload', '/users', '/directory', '/audit'];
+const LIVE = ['/dashboard', '/tickets', '/tickets/:id', '/workload', '/users', '/directory', '/audit', '/oversight', '/devices'];
 
 const isIT = () => ctx.me.role !== 'EMPLOYEE';
 const isMgr = () => ['SUPERVISOR', 'ADMIN'].includes(ctx.me.role);
 const isAdmin = () => ctx.me.role === 'ADMIN';
+
+// ------------------------------------------------------------------ page titles (browser tab)
+const TITLES = {
+  '/dashboard': 'Dashboard', '/tickets/new': 'Report a problem', '/tickets/:id': 'Ticket', '/tickets': 'Tickets',
+  '/kb/new': 'New help article', '/kb/:id/edit': 'Edit help article', '/kb/:id': 'Help article', '/kb': 'Help articles',
+  '/assets/:id': 'Asset', '/assets': 'Assets', '/users': 'Users', '/directory': 'Employee records', '/workload': 'Technician workload',
+  '/reports': 'Reports', '/announcements': 'Announcements', '/canned': 'Reply templates', '/audit': 'Audit log',
+  '/settings': 'Settings', '/profile': 'My profile', '/oversight': 'Supervision overview', '/devices': 'Sign-in log',
+};
+let pageTitle = 'Dashboard';
+let unreadCount = 0;
+function setTitle() { document.title = (unreadCount ? `(${unreadCount}) ` : '') + pageTitle + ' · DoE IT Helpdesk'; }
 
 // ------------------------------------------------------------------ routes
 const routes = [
@@ -31,13 +45,15 @@ const routes = [
   ['/kb', kb.renderList],
   ['/assets/:id', assets.renderDetail, isIT],
   ['/assets', assets.renderList, isIT],
-  ['/users', manage.renderUsers, isMgr],
-  ['/directory', manage.renderDirectory, isMgr],
+  ['/users', manage.renderUsers, isAdmin],
+  ['/directory', manage.renderDirectory, isAdmin],
+  ['/oversight', oversight.render, isMgr],
+  ['/devices', devices.render, isAdmin],
   ['/workload', reports.renderWorkload, isMgr],
   ['/reports', reports.renderReports, isMgr],
-  ['/announcements', manage.renderAnnouncements, isMgr],
+  ['/announcements', manage.renderAnnouncements, isAdmin],
   ['/canned', manage.renderCanned, isIT],
-  ['/audit', manage.renderAudit, isMgr],
+  ['/audit', manage.renderAudit, isAdmin],
   ['/settings', manage.renderSettings, isAdmin],
   ['/profile', profile.render],
 ];
@@ -82,6 +98,8 @@ async function route() {
     return;
   }
   current = { r, query, path };
+  pageTitle = TITLES[r.pattern] || 'IT Helpdesk';
+  setTitle();
   navId++;
   view.innerHTML = '<div class="card card-pad"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
   try {
@@ -112,16 +130,19 @@ function renderSidebar(pendingUsers = 0) {
       ${link('/canned', 'message', 'Reply templates')}</div>`;
   }
   if (isMgr()) {
-    html += `<div class="nav-group"><div class="nav-title">Management</div>
-      ${link('/directory', 'idcard', 'Employee records')}
-      ${link('/users', 'users', 'Users', pendingUsers ? `<span class="count">${pendingUsers}</span>` : '')}
+    html += `<div class="nav-group"><div class="nav-title">Supervision</div>
+      ${link('/oversight', 'eye', 'Overview')}
       ${link('/workload', 'gauge', 'Technician workload')}
-      ${link('/reports', 'chart', 'Reports')}
-      ${link('/announcements', 'megaphone', 'Announcements')}
-      ${link('/audit', 'shield', 'Audit log')}</div>`;
+      ${link('/reports', 'chart', 'Reports')}</div>`;
   }
   if (isAdmin()) {
-    html += `<div class="nav-group"><div class="nav-title">System</div>${link('/settings', 'settings', 'Settings')}</div>`;
+    html += `<div class="nav-group"><div class="nav-title">Administration</div>
+      ${link('/users', 'users', 'Users', pendingUsers ? `<span class="count">${pendingUsers}</span>` : '')}
+      ${link('/directory', 'idcard', 'Employee records')}
+      ${link('/devices', 'monitor', 'Sign-in log')}
+      ${link('/announcements', 'megaphone', 'Announcements')}
+      ${link('/audit', 'shield', 'Audit log')}
+      ${link('/settings', 'settings', 'Settings')}</div>`;
   }
   html += `<div class="nav-group"><div class="nav-title">Account</div>${link('/profile', 'user', 'My profile')}</div></nav>
     <div class="sidebar-foot">Signed in as ${esc(nice(me.role))}<br>Session ends after 20 min idle</div>`;
@@ -139,6 +160,7 @@ function renderTopbar() {
       <kbd>/</kbd>
     </form>
     <div class="grow"></div>
+    <button class="icon-btn" id="refresh" title="Refresh this page (F5 keeps you here)" aria-label="Refresh">${icon('refresh')}</button>
     <a class="btn primary sm" href="#/tickets/new">${icon('plus', 'sm')}<span>New ticket</span></a>
     <button class="icon-btn" id="theme" title="Switch light/dark mode" aria-label="Switch theme">${icon(dark ? 'sun' : 'moon')}</button>
     <div class="relative">
@@ -155,6 +177,7 @@ function renderTopbar() {
     </div>`;
 
   $('#menu').addEventListener('click', () => document.body.classList.toggle('nav-open'));
+  $('#refresh').addEventListener('click', () => refreshPage());
   $('#theme').addEventListener('click', () => {
     const d = document.documentElement.getAttribute('data-theme') === 'dark';
     if (d) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', 'dark');
@@ -196,11 +219,31 @@ function renderTopbar() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.dropdown')) $$('.dropdown').forEach((d) => d.classList.add('hidden'));
   });
-  $('#logout').addEventListener('click', logout);
+  $('#logout').addEventListener('click', confirmLogout);
+}
+
+/** Reload the data on the current screen (and the menu counters) without leaving it. */
+export async function refreshPage() {
+  const b = $('#refresh');
+  if (b) { b.classList.add('spinning'); b.disabled = true; }
+  try {
+    await route();
+    await refreshCounts();
+    toast('Page refreshed');
+  } finally { if (b) { b.classList.remove('spinning'); b.disabled = false; } }
+}
+ctx.refresh = refreshPage;
+
+async function confirmLogout() {
+  const go = await notice({ type: 'question', title: 'Do you want to log out?',
+    message: 'You will need your work email and password to log in again.',
+    actions: [{ text: 'Yes', kind: 'primary', value: true }, { text: 'No', value: false, cancel: true }] });
+  if (go) logout();
 }
 
 async function logout(reason) {
-  try { await api('/api/auth/logout', { method: 'POST', noRedirect: true }); } catch { /* ignore */ }
+  notice({ type: 'info', iconName: 'logout', title: 'Logging you out…', message: 'Closing your session securely.', actions: [], dismissible: false });
+  try { await api('/api/auth/logout', { method: 'POST', body: { device: deviceInfo() }, noRedirect: true }); } catch { /* ignore */ }
   location.replace('login.html?' + (reason === 'timeout' ? 'timeout=1' : 'logout=1'));
 }
 
@@ -234,14 +277,24 @@ function updateBell(n) {
   if (!dot) return;
   dot.textContent = n > 99 ? '99+' : n;
   dot.classList.toggle('hidden', !n);
-  document.title = (n ? `(${n}) ` : '') + 'DoE IT Helpdesk';
+  unreadCount = n;
+  setTitle();
 }
 
+async function pendingCount() {
+  if (!isAdmin()) return 0;
+  try { return (await get('/api/users?status=PENDING')).length; } catch { return 0; }
+}
 export async function refreshCounts() {
   try {
     const data = await get('/api/notifications');
     updateBell(data.unread);
   } catch { /* ignore */ }
+  if (isAdmin()) {
+    const n = await pendingCount();
+    const a = document.querySelector('#sidebar a[href="#/users"]');
+    if (a) { let c = a.querySelector('.count'); if (n && !c) { c = document.createElement('span'); c.className = 'count'; a.appendChild(c); } if (c) { if (n) c.textContent = n; else c.remove(); } }
+  }
 }
 ctx.refreshCounts = refreshCounts;
 
@@ -318,12 +371,8 @@ async function start() {
   } catch {
     ctx.meta = { categories: [], departments: [], priorities: [], statuses: [], sla: [], technicians: [] };
   }
-  ctx.reloadMe = async () => { ctx.me = await get('/api/auth/me'); renderTopbar(); renderSidebar(); };
-  let pending = 0;
-  if (isMgr()) {
-    try { pending = (await get('/api/users?status=PENDING')).length; } catch { /* ignore */ }
-  }
-  renderSidebar(pending);
+  ctx.reloadMe = async () => { ctx.me = await get('/api/auth/me'); renderTopbar(); renderSidebar(await pendingCount()); };
+  renderSidebar(await pendingCount());
   renderTopbar();
   loadBanners();
   refreshCounts();

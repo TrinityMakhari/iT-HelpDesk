@@ -1,6 +1,6 @@
 // My profile: contact details, email preference and password change.
 import { post, put } from '../api.js';
-import { $, esc, icon, nice, avatar, fmtDateTime, toast, formData, busy, bindStrength } from '../ui.js';
+import { $, esc, icon, nice, avatar, fmtDateTime, toast, formData, busy, bindStrength, notice } from '../ui.js';
 
 export async function render(view, ctx) {
   const me = ctx.me;
@@ -58,8 +58,10 @@ export async function render(view, ctx) {
     busy(btn, true);
     try {
       await post('/api/auth/change-password', { currentPassword: d.currentPassword, newPassword: d.newPassword });
-      toast('Password changed');
       e.target.reset();
+      await notice({ type: 'success', iconName: 'shieldCheck', title: 'Password changed',
+        message: force ? 'Your new password is saved. You can now use the IT Helpdesk.' : 'Your new password is saved. Use it the next time you log in.',
+        actions: [{ text: force ? 'Go to my dashboard' : 'OK', kind: 'primary' }] });
       if (force) {
         await ctx.reloadMe();
         location.href = 'app.html';
@@ -67,6 +69,7 @@ export async function render(view, ctx) {
     } catch (ex) {
       err.innerHTML = `${icon('alert', 'sm')}<span>${esc(ex.message)}</span>`;
       err.classList.remove('hidden');
+      notice({ type: 'error', iconName: 'key', title: 'Password not changed', message: ex.message });
     } finally { busy(btn, false); }
   });
 }

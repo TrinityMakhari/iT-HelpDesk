@@ -1,5 +1,6 @@
 // Role-based home page.
 import { get, post } from '../api.js';
+import * as oversight from './oversight.js';
 import {
   $, $$, esc, icon, greeting, statusPill, priorityPill, slaBadge, ago, avatar, catIcon, barList, trendChart, donut,
   applyWidths, emptyState, toast,
@@ -8,7 +9,7 @@ import {
 const stat = (tone, ic, val, label, href = '') => `
   <div class="card stat ${href ? 'clickable' : ''}" ${href ? `data-href="${href}"` : ''}>
     <div class="ic tone-${tone}">${icon(ic)}</div>
-    <div><div class="val">${esc(val ?? '—')}</div><div class="lbl">${esc(label)}</div></div>
+    <div><div class="val">${esc(val ?? 'N/A')}</div><div class="lbl">${esc(label)}</div></div>
   </div>`;
 
 export const ticketRow = (t, { showRequester = true, take = false } = {}) => `
@@ -35,12 +36,12 @@ export async function render(view, ctx) {
     view.innerHTML = `
       <section class="hero">
         <div><h1>${esc(greeting())}, ${esc(first)}</h1>
-          <p>Something not working? Report it here and track the fix — no phone calls needed.</p></div>
+          <p>Something not working? Report it here and track the fix, no phone calls needed.</p></div>
         <a class="btn" href="#/tickets/new">${icon('plus')}Report a problem</a>
       </section>
       <div class="stats">
         ${stat('blue', 'activity', d.active, 'Being worked on', '#/tickets?status=active')}
-        ${stat('green', 'checkCircle', d.awaitingConfirmation, 'Fixed – please confirm', '#/tickets?status=RESOLVED')}
+        ${stat('green', 'checkCircle', d.awaitingConfirmation, 'Fixed: please confirm', '#/tickets?status=RESOLVED')}
         ${stat('gray', 'inbox', d.closed, 'Closed', '#/tickets?status=CLOSED')}
         ${stat('teal', 'ticket', d.total, 'All my tickets', '#/tickets')}
       </div>
@@ -68,7 +69,7 @@ export async function render(view, ctx) {
         ${stat('amber', 'clock', d.dueToday, 'Due today', '#/tickets?scope=assigned&sort=due')}
         ${stat('purple', 'inbox', d.unassigned, 'Unassigned', '#/tickets?scope=unassigned')}
         ${stat('green', 'checkCircle', d.resolvedThisWeek, 'Resolved this week')}
-        ${stat('teal', 'star', d.myRating ?? '—', 'My rating (90 days)')}
+        ${stat('teal', 'star', d.myRating ?? 'N/A', 'My rating (90 days)')}
       </div>
       <div class="grid split-wide">
         <div class="card"><div class="card-head"><h3>${icon('list')}My queue <span class="subtle">by priority and due time</span></h3></div>
@@ -100,12 +101,23 @@ export async function render(view, ctx) {
     return;
   }
 
-  // Supervisor / Admin
+  // Supervisors see the supervision overview as their home page.
+  if (d.role === 'SUPERVISOR') return oversight.render(view, ctx);
+
+  // System Administrator
   view.innerHTML = `
-    <div class="page-head"><div><h1>${esc(greeting())}, ${esc(first)}</h1><p>Overview of IT support across the Department.</p></div>
-      <div class="row"><a class="btn" href="#/reports">${icon('chart')}Reports</a><a class="btn primary" href="#/tickets?scope=unassigned">${icon('inbox')}Assign tickets</a></div></div>
+    <div class="page-head"><div><h1>${esc(greeting())}, ${esc(first)}</h1><p>Administration dashboard, IT support across the Department.</p></div>
+      <div class="row wrap"><button class="btn" id="dash-refresh">${icon('refresh')}Refresh</button><a class="btn" href="#/oversight">${icon('eye')}Supervision overview</a>
+        <a class="btn primary" href="#/tickets?scope=unassigned">${icon('inbox')}Assign tickets</a></div></div>
+    <p class="subtle updated">${icon('clock', 'sm')} Updated ${esc(new Date().toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</p>
     <div id="radar"></div>
-    ${d.pendingUsers ? `<div class="form-ok mb">${icon('users', 'sm')}<span><b>${d.pendingUsers}</b> new registration(s) waiting for approval. <a href="#/users?status=PENDING">Review now →</a></span></div>` : ''}
+    ${d.pendingUsers ? `<div class="form-ok mb">${icon('userCheck', 'sm')}<span><b>${d.pendingUsers}</b> new account(s) waiting for your review. <a href="#/users?status=PENDING">Review now →</a></span></div>` : ''}
+    <div class="admin-links">
+      <a class="card admin-link" href="#/users">${icon('users')}<span><b>Users</b><small>Review accounts, roles, reset passwords</small></span></a>
+      <a class="card admin-link" href="#/devices">${icon('monitor')}<span><b>Sign-in log</b><small>Which computer logged in to which account</small></span></a>
+      <a class="card admin-link" href="#/audit">${icon('shield')}<span><b>Audit log</b><small>Every important action</small></span></a>
+      <a class="card admin-link" href="#/settings">${icon('settings')}<span><b>Settings</b><small>Default password, SLA, categories</small></span></a>
+    </div>
     <div class="stats">
       ${stat('blue', 'activity', d.active, 'Active tickets', '#/tickets?status=active')}
       ${stat('purple', 'inbox', d.unassigned, 'Unassigned', '#/tickets?scope=unassigned')}
@@ -113,8 +125,8 @@ export async function render(view, ctx) {
       ${stat('amber', 'zap', d.critical, 'Critical open', '#/tickets?priority=CRITICAL&status=active')}
       ${stat('teal', 'plus', d.createdToday, 'Logged today')}
       ${stat('green', 'checkCircle', d.resolvedToday, 'Resolved today')}
-      ${stat('green', 'shield', d.slaCompliance30 == null ? '—' : d.slaCompliance30 + '%', 'SLA met (30 days)')}
-      ${stat('amber', 'star', d.satisfaction30 == null ? '—' : d.satisfaction30 + ' / 5', 'Satisfaction (30 days)')}
+      ${stat('green', 'shield', d.slaCompliance30 == null ? 'N/A' : d.slaCompliance30 + '%', 'SLA met (30 days)')}
+      ${stat('amber', 'star', d.satisfaction30 == null ? 'N/A' : d.satisfaction30 + ' / 5', 'Satisfaction (30 days)')}
     </div>
     <div class="grid split-wide">
       <div class="card"><div class="card-head"><h3>${icon('activity')}Last 14 days</h3><span class="subtle">Created vs resolved</span></div>
@@ -139,6 +151,7 @@ export async function render(view, ctx) {
     </div>`;
   bindCards(view, ctx);
   applyWidths(view);
+  $('#dash-refresh', view).addEventListener('click', () => (ctx.refresh ? ctx.refresh() : render(view, ctx)));
   loadRadar(view, ctx, true);
 }
 

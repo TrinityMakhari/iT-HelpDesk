@@ -3,9 +3,34 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- seo -->
   <title>DoE IT Helpdesk</title>
-  <script src="js/online.js"></script>
+  <meta name="description" content="Your IT Helpdesk dashboard: report problems, track tickets and read help articles.">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="canonical" href="__SITE_URL__/app.html">
+  <meta name="theme-color" content="#0b1730">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DoE IT Helpdesk">
+  <meta property="og:locale" content="en_ZA">
+  <meta property="og:title" content="DoE IT Helpdesk">
+  <meta property="og:description" content="Your IT Helpdesk dashboard: report problems, track tickets and read help articles.">
+  <meta property="og:url" content="__SITE_URL__/app.html">
+  <meta property="og:image" content="__SITE_URL__/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="DoE IT Helpdesk: report IT problems in seconds and track every fix">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="DoE IT Helpdesk">
+  <meta name="twitter:description" content="Your IT Helpdesk dashboard: report problems, track tickets and read help articles.">
+  <meta name="twitter:image" content="__SITE_URL__/og-image.png">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <script src="js/site-config.js"></script>
+  <script src="js/site.js" defer></script>
+  <!-- /seo -->
+  <script src="js/online.js"></script>
   <link rel="stylesheet" href="css/app.css">
   <script src="js/theme.js"></script>
   <script type="module" src="js/app.js"></script>
@@ -17,7 +42,7 @@
     <header class="topbar" id="topbar"></header>
     <div class="banners" id="banners"></div>
     <main class="content" id="view" tabindex="-1">
-      <div class="loading-page">Loading…</div>
+      <div class="loading-page" role="status"><span class="spin lg"></span><p>Loading your helpdesk…</p></div>
     </main>
   </div>
 </div>

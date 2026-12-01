@@ -1,8 +1,8 @@
-// Supervisor / admin pages: users, announcements, reply templates, audit log, settings.
+// System Administrator pages: users, employee records, announcements, reply templates, audit log, settings.
 import { api, get, post, put, del, qs } from '../api.js';
 import {
   $, $$, esc, icon, nice, fmtDateTime, ago, avatar, userStatusPill, toast, modal, emptyState, debounce, formData,
-  confirmBox, bindStrength, minutesLabel, priorityPill, applyLogo,
+  confirmBox, bindStrength, minutesLabel, priorityPill, applyLogo, notice,
 } from '../ui.js';
 
 // =====================================================================================  USERS
@@ -14,7 +14,7 @@ export async function renderUsers(view, ctx) {
   const go = (c) => ctx.navigate('#/users' + qs({ ...q, ...c }));
 
   view.innerHTML = `
-    <div class="page-head"><div><h1>Users</h1><p>Approve registrations, manage roles and keep accounts secure. Accounts are deactivated, never deleted, so history is kept.</p></div>
+    <div class="page-head"><div><h1>Users</h1><p>Review new accounts, give each person the right access, and reset passwords. Accounts are deactivated, never deleted, so history is kept.</p></div>
       <div class="row"><button class="btn" id="import">${icon('upload', 'sm')}Import CSV</button><button class="btn primary" id="add">${icon('plus')}Add user</button></div></div>
     <div class="tabs">${[['', 'All'], ['PENDING', 'Waiting for approval'], ['ACTIVE', 'Active'], ['DEACTIVATED', 'Deactivated'], ['REJECTED', 'Rejected']].map(([s, l]) =>
       `<button class="tab ${String(q.status || '') === s ? 'active' : ''}" data-st="${s}">${l}${s === 'PENDING' && pending && !q.status ? ` <span class="n">${pending}</span>` : ''}</button>`).join('')}</div>
@@ -26,15 +26,15 @@ export async function renderUsers(view, ctx) {
       ${list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>User</th><th>Department</th><th>Role</th><th>Status</th><th>Last login</th><th class="right">Actions</th></tr></thead>
         <tbody>${list.map((u) => `<tr>
           <td><div class="row">${avatar(u.fullName)}<div><b>${esc(u.fullName)}</b><div class="t-sub">${esc(u.email)} · <span class="mono">${esc(u.staffNumber)}</span></div></div></div></td>
-          <td>${esc(u.department || '—')}<div class="t-sub">${esc(u.location || '')}</div></td>
-          <td><span class="tag">${esc(nice(u.role))}</span></td>
+          <td>${esc(u.department || 'N/A')}<div class="t-sub">${esc(u.location || '')}</div></td>
+          <td>${u.status === 'PENDING' ? `<span class="tag warn">Asked for ${esc(nice(u.requestedRole || 'EMPLOYEE'))}</span>` : `<span class="tag">${esc(nice(u.role))}</span>`}</td>
           <td>${userStatusPill(u.status)} ${u.locked ? `<span class="pill p-CRITICAL">${icon('lock', 'sm')}Locked</span>` : ''}${u.mustChangePassword ? '<div class="t-sub">Temporary password</div>' : ''}</td>
           <td class="nowrap subtle">${u.lastLoginAt ? esc(ago(u.lastLoginAt)) : 'Never'}</td>
           <td class="right nowrap">${u.role === 'ADMIN' && !ctx.isAdmin ? '<span class="subtle">Admin only</span>' : u.status === 'PENDING'
-            ? `<button class="btn success sm" data-act="approve" data-id="${u.id}">${icon('check', 'sm')}Approve</button> <button class="btn ghost sm" data-act="reject" data-id="${u.id}">Reject</button>`
+            ? `<button class="btn success sm" data-review="${u.id}">${icon('userCheck', 'sm')}Review</button> <button class="btn ghost sm" data-act="reject" data-id="${u.id}">Reject</button>`
             : `${u.locked ? `<button class="btn soft sm" data-act="unlock" data-id="${u.id}">${icon('unlock', 'sm')}Unlock</button> ` : ''}
                <button class="btn sm" data-edit="${u.id}">${icon('edit', 'sm')}</button>
-               <button class="btn sm" data-pw="${u.id}" title="Set temporary password">${icon('key', 'sm')}</button>
+               <button class="btn sm" data-pw="${u.id}" title="Reset password">${icon('key', 'sm')}<span class="hide-sm">Reset password</span></button>
                ${u.id === ctx.me.id ? '' : u.status === 'ACTIVE' ? `<button class="btn ghost sm" data-act="deactivate" data-id="${u.id}">Deactivate</button>` : `<button class="btn soft sm" data-act="activate" data-id="${u.id}">Activate</button>`}`}
           </td></tr>`).join('')}</tbody></table></div>`
         : emptyState('users', 'No users found', q.status === 'PENDING' ? 'No registrations are waiting for approval.' : 'Try another search.')}
@@ -53,12 +53,39 @@ export async function renderUsers(view, ctx) {
     }
     try {
       await post(`/api/users/${b.dataset.id}/${act}`);
-      toast(`User ${act === 'approve' ? 'approved — they have been emailed' : act + 'd'}`);
+      toast(`User ${act === 'unlock' ? 'unlocked' : act + 'd'}`);
       renderUsers(view, ctx);
     } catch (ex) { toast(ex.message, 'error'); }
   }));
 
-  const deptOptions = (sel) => `<option value="">—</option>${ctx.meta.departments.map((d) => `<option value="${d.id}" ${sel === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}`;
+  // Review a new registration: check the details, choose the access level, then approve or reject.
+  $$('[data-review]', view).forEach((b) => b.addEventListener('click', () => {
+    const u = list.find((x) => String(x.id) === b.dataset.review);
+    const asked = u.requestedRole || 'EMPLOYEE';
+    modal({
+      title: 'Review new account', submitText: 'Approve account', submitClass: 'success', cancelText: 'Cancel',
+      body: `<div class="review-head">${avatar(u.fullName)}<div><b>${esc(u.fullName)}</b><div class="t-sub">${esc(u.email)} · <span class="mono">${esc(u.staffNumber)}</span></div></div></div>
+        <dl class="kv"><dt>Department</dt><dd>${esc(u.department || 'N/A')}</dd><dt>Office</dt><dd>${esc(u.location || 'N/A')}</dd>
+          <dt>Phone</dt><dd>${esc(u.phone || 'N/A')}</dd><dt>Registered</dt><dd>${esc(ago(u.createdAt))}</dd>
+          <dt>Asked for</dt><dd><b>${esc(nice(asked))}</b> access</dd></dl>
+        <div class="field mt"><label for="grant">Give this person</label>
+          <select class="input" id="grant" name="role">${['EMPLOYEE', 'TECHNICIAN', 'SUPERVISOR'].map((r) => `<option value="${r}" ${r === asked ? 'selected' : ''}>${nice(r)}${r === asked ? ' (what they asked for)' : ''}</option>`).join('')}</select>
+          <div class="hint">Supervisors get the Supervision overview: who is working on which ticket, what is solved and unsolved, and how many users have each role. They cannot change accounts or reset passwords.</div></div>`,
+      onSubmit: async (f, close) => {
+        const role = formData(f).role;
+        if (role !== asked) {
+          const yes = await confirmBox('Give different access?', `${u.fullName} asked for ${nice(asked)} access. Approve them as ${nice(role)} instead?`, { okText: 'Yes', cancelText: 'No', kind: 'question' });
+          if (!yes) return;
+        }
+        await post(`/api/users/${u.id}/approve`, { role });
+        close();
+        toast(`${u.fullName} approved as ${nice(role)}`);
+        renderUsers(view, ctx);
+      },
+    });
+  }));
+
+  const deptOptions = (sel) => `<option value="">None</option>${ctx.meta.departments.map((d) => `<option value="${d.id}" ${sel === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}`;
   const userFields = (u = {}) => `<div class="grid g2">
       <div class="field"><label>Full name <span class="req">*</span></label><input class="input" name="fullName" maxlength="120" value="${esc(u.fullName || '')}"></div>
       <div class="field"><label>Staff number <span class="req">*</span></label><input class="input" name="staffNumber" maxlength="30" value="${esc(u.staffNumber || '')}"></div>
@@ -72,7 +99,7 @@ export async function renderUsers(view, ctx) {
 
   $('#add', view).addEventListener('click', () => modal({
     title: 'Add user', wide: true, submitText: 'Create user',
-    body: `<p class="subtle">The work email must already be in <a href="#/directory">Employee records</a>.</p>${userFields()}<div class="field"><label>Temporary password <span class="req">*</span></label><input class="input" name="tempPassword" id="tp" type="text" maxlength="64">
+    body: `<p class="subtle">The work email must already be in <a href="#/directory">Employee records</a>.</p>${userFields()}<div class="field"><label>Temporary password <span class="req">*</span></label><input class="input" name="tempPassword" id="tp" type="password" autocomplete="new-password" maxlength="64">
       <div id="tps"></div><div class="hint">The user must change this password when they first log in.</div></div>`,
     onOpen: (f) => bindStrength($('#tp', f), $('#tps', f)),
     onSubmit: async (f, close) => {
@@ -94,17 +121,32 @@ export async function renderUsers(view, ctx) {
       },
     });
   }));
+  let defaultSet = false;
+  try { defaultSet = (await get('/api/admin/default-password')).isSet; } catch { /* ignore */ }
   $$('[data-pw]', view).forEach((b) => b.addEventListener('click', () => {
     const u = list.find((x) => String(x.id) === b.dataset.pw);
     modal({
-      title: 'Set temporary password', submitText: 'Set password',
-      body: `<p class="muted">For <b>${esc(u.fullName)}</b>. Give it to them in person or by phone — never by email. They must change it when they log in.</p>
-        <div class="field"><label>Temporary password</label><input class="input" name="password" id="np" type="text" maxlength="64"><div id="nps"></div></div>`,
-      onOpen: (f) => bindStrength($('#np', f), $('#nps', f)),
+      title: 'Reset password', submitText: 'Reset password', submitClass: 'danger',
+      body: `<p class="muted">Reset the password for <b>${esc(u.fullName)}</b> (${esc(u.email)}). They log in with their same work email and the password below,
+          and the system makes them choose their own password straight away. The account is also unlocked.</p>
+        <div class="choice">
+          <label class="check"><input type="radio" name="mode" value="default" ${defaultSet ? 'checked' : 'disabled'}> Use the default reset password
+            <span class="t-sub">${defaultSet ? 'The one set under Settings → Passwords.' : 'Not set yet, set it under Settings → Passwords.'}</span></label>
+          <label class="check"><input type="radio" name="mode" value="custom" ${defaultSet ? '' : 'checked'}> Type a one-time password</label>
+        </div>
+        <div class="field ${defaultSet ? 'hidden' : ''}" id="custom-pw"><label for="np">One-time password</label><input class="input" name="password" id="np" type="password" autocomplete="new-password" maxlength="64"><div id="nps"></div></div>
+        <p class="subtle">${icon('info', 'sm')} Tell them the password in person or by phone, never by email.</p>`,
+      onOpen: (f) => {
+        bindStrength($('#np', f), $('#nps', f));
+        $$('[name=mode]', f).forEach((r) => r.addEventListener('change', () => $('#custom-pw', f).classList.toggle('hidden', r.value === 'default' && r.checked)));
+      },
       onSubmit: async (f, close) => {
-        await post(`/api/users/${u.id}/reset-password`, formData(f));
-        toast('Temporary password set and account unlocked');
+        const d = formData(f);
+        const yes = await confirmBox('Reset this password?', `${u.fullName} will not be able to log in with their old password any more. Continue?`, { okText: 'Yes', cancelText: 'No', kind: 'question' });
+        if (!yes) return;
+        const res = await post(`/api/users/${u.id}/reset-password`, d.mode === 'default' ? { useDefault: true } : { password: d.password });
         close();
+        notice({ type: 'success', iconName: 'key', title: 'Password reset', message: res.message });
         renderUsers(view, ctx);
       },
     });
@@ -113,7 +155,7 @@ export async function renderUsers(view, ctx) {
     title: 'Import users from CSV', submitText: 'Import',
     body: `<p class="muted">One user per line with columns:<br><span class="mono">fullName,staffNumber,email,phone,department,location,role</span><br>The first line may be a header. Role is optional (default Employee).</p>
       <div class="field"><label>CSV file</label><input class="input" type="file" name="file" accept=".csv,text/csv"></div>
-      <div class="field"><label>Temporary password for everyone</label><input class="input" name="tempPassword" id="ip" type="text" maxlength="64"><div id="ips"></div></div>`,
+      <div class="field"><label>Temporary password for everyone</label><input class="input" name="tempPassword" id="ip" type="password" autocomplete="new-password" maxlength="64"><div id="ips"></div></div>`,
     onOpen: (f) => bindStrength($('#ip', f), $('#ips', f)),
     onSubmit: async (f, close) => {
       const fd = new FormData(f);
@@ -152,7 +194,7 @@ export async function renderDirectory(view, ctx) {
         <tbody>${list.map((r) => `<tr>
           <td><div class="row">${avatar(r.fullName)}<div><b>${esc(r.fullName)}</b><div class="t-sub">${esc(r.workEmail)}</div></div></div></td>
           <td class="mono">${esc(r.staffNumber)}</td>
-          <td>${esc(r.department || '—')}<div class="t-sub">${esc(r.jobTitle || '')}</div></td>
+          <td>${esc(r.department || 'N/A')}<div class="t-sub">${esc(r.jobTitle || '')}</div></td>
           <td>${r.active ? '<span class="pill u-ACTIVE">Current</span>' : '<span class="pill u-DEACTIVATED">Left</span>'}</td>
           <td>${acct(r.accountStatus)}</td>
           <td class="right nowrap"><button class="btn sm" data-edit="${r.id}">${icon('edit', 'sm')}</button>
@@ -170,7 +212,7 @@ export async function renderDirectory(view, ctx) {
         <div class="field"><label>Full name <span class="req">*</span></label><input class="input" name="fullName" maxlength="120" value="${esc(r.fullName || '')}"></div>
         <div class="field"><label>Staff / Persal number <span class="req">*</span></label><input class="input mono" name="staffNumber" maxlength="30" value="${esc(r.staffNumber || '')}"></div>
         <div class="field"><label>Work email <span class="req">*</span></label><input class="input" name="workEmail" type="email" maxlength="160" value="${esc(r.workEmail || '')}" placeholder="firstname${esc(domains.split(' or ')[0] === 'any domain' ? '@edu.limpopo.gov.za' : domains.split(' or ')[0])}"></div>
-        <div class="field"><label>Department</label><select class="input" name="departmentId"><option value="">—</option>${ctx.meta.departments.map((d) => `<option value="${d.id}" ${r.departmentId === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Department</label><select class="input" name="departmentId"><option value="">None</option>${ctx.meta.departments.map((d) => `<option value="${d.id}" ${r.departmentId === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Job title</label><input class="input" name="jobTitle" maxlength="100" value="${esc(r.jobTitle || '')}"></div>
         <div class="field"><label>Office / location</label><input class="input" name="location" maxlength="120" value="${esc(r.location || '')}"></div>
         <div class="field"><label>Phone</label><input class="input" name="phone" maxlength="30" value="${esc(r.phone || '')}"></div>
@@ -222,7 +264,7 @@ export async function renderAnnouncements(view, ctx) {
   const list = await get('/api/announcements');
   const now = Date.now();
   view.innerHTML = `
-    <div class="page-head"><div><h1>Announcements</h1><p>Show a banner to everyone — for example a network outage, so 20 people don't log the same problem.</p></div>
+    <div class="page-head"><div><h1>Announcements</h1><p>Show a banner to everyone, for example a network outage, so 20 people don't log the same problem.</p></div>
       <button class="btn primary" id="add">${icon('megaphone')}New announcement</button></div>
     <div class="card">${list.length ? list.map((a) => {
       const live = a.active && (!a.expiresAt || new Date(a.expiresAt).getTime() > now);
@@ -234,7 +276,7 @@ export async function renderAnnouncements(view, ctx) {
 
   const form = (a = { severity: 'OUTAGE', active: true }) => modal({
     title: a.id ? 'Edit announcement' : 'New announcement', submitText: a.id ? 'Save' : 'Publish',
-    body: `<div class="field"><label>Message <span class="req">*</span></label><textarea class="input" name="message" rows="3" maxlength="300" placeholder="e.g. Network down in Block B — we are working on it. No need to log a ticket.">${esc(a.message || '')}</textarea></div>
+    body: `<div class="field"><label>Message <span class="req">*</span></label><textarea class="input" name="message" rows="3" maxlength="300" placeholder="e.g. Network down in Block B, we are working on it. No need to log a ticket.">${esc(a.message || '')}</textarea></div>
       <div class="grid g2"><div class="field"><label>Type</label><select class="input" name="severity">${[['OUTAGE', 'Outage (red)'], ['WARNING', 'Warning (orange)'], ['INFO', 'Information (blue)']].map(([v, l]) => `<option value="${v}" ${a.severity === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <div class="hint">Outages are also shown on the login page.</div></div>
       <div class="field"><label>Hide automatically after</label><input class="input" type="datetime-local" name="expiresAt" value="${a.expiresAt ? esc(a.expiresAt.slice(0, 16)) : ''}"></div></div>
@@ -316,6 +358,8 @@ export async function renderAudit(view, ctx) {
 // =====================================================================================  SETTINGS (admin)
 export async function renderSettings(view, ctx) {
   const meta = await get('/api/meta');
+  let dp = { isSet: false };
+  try { dp = await get('/api/admin/default-password'); } catch { /* ignore */ }
   let health = null;
   try { health = await api('/actuator/health', { noRedirect: true }); } catch (ex) { health = ex.data || { status: 'DOWN' }; }
   const comp = (health && health.components) || {};
@@ -336,8 +380,20 @@ export async function renderSettings(view, ctx) {
           <dt>Database</dt><dd>${esc(comp.db ? comp.db.status + ' · ' + ((comp.db.details && comp.db.details.database) || '') : 'n/a')}</dd>
           <dt>Disk space</dt><dd>${comp.diskSpace && comp.diskSpace.details ? esc(Math.round(comp.diskSpace.details.free / 1073741824) + ' GB free of ' + Math.round(comp.diskSpace.details.total / 1073741824) + ' GB') : 'n/a'}</dd>
           <dt>Application</dt><dd>${esc(health.status || '')}</dd></dl>
-          <p class="subtle mt">Backups: run <span class="mono">scripts/backup-mysql.bat</span> nightly with Windows Task Scheduler (see README).</p></div></div>
+          <p class="subtle mt">Backups: export the helpdesk data regularly and keep a copy off-site (see README).</p></div></div>
     </div>
+    <div class="card mt" id="passwords"><div class="card-head"><h3>${icon('key')}Passwords</h3><span class="subtle">only the System Administrator can reset passwords</span></div>
+      <div class="card-body grid g2">
+        <div><p class="muted">The <b>default reset password</b> is what a person uses after you reset their password under Users. They log in with their
+          same work email and this password, and the system makes them choose their own password straight away.</p>
+          <p class="subtle mt-sm">${dp.isSet ? `${icon('checkCircle', 'sm')} Set ${dp.changedAt ? esc(ago(dp.changedAt)) : ''}${dp.changedBy ? ' by ' + esc(dp.changedBy) : ''}.` : `${icon('alert', 'sm')} Not set yet.`}
+          Change it from time to time, and never send it by email.</p></div>
+        <form id="dp-form" novalidate>
+          <div class="field"><label for="dp">${dp.isSet ? 'New default reset password' : 'Default reset password'}</label>
+            <input class="input" id="dp" name="password" type="password" autocomplete="new-password" maxlength="64"><div id="dps"></div></div>
+          <button class="btn primary" type="submit">${icon('key', 'sm')}Save default password</button>
+        </form>
+      </div></div>
     <div class="card mt"><div class="card-head"><h3>${icon('image')}Department logo</h3><span class="subtle">shown on the login page, menu and job cards</span></div>
       <div class="card-body"><div class="logo-preview">
         <div class="tile" id="logo-tile">${icon('image')}</div>
@@ -353,6 +409,20 @@ export async function renderSettings(view, ctx) {
       <div class="card"><div class="card-head"><h3>${icon('users')}Departments</h3><button class="btn sm primary" id="add-dep">${icon('plus', 'sm')}Add</button></div>
         ${meta.departments.map((d) => `<div class="list-item"><div class="grow"><div class="title">${esc(d.name)}</div></div>${d.active ? '' : '<span class="tag">Disabled</span>'}<button class="btn sm" data-dep="${d.id}">${icon('edit', 'sm')}</button></div>`).join('')}</div>
     </div>`;
+
+  bindStrength($('#dp', view), $('#dps', view));
+  $('#dp-form', view).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = $('#dp', view).value;
+    if (!pw) return notice({ type: 'warning', iconName: 'key', title: 'Password missing', message: 'Type the default reset password first.' });
+    const yes = await confirmBox('Change the default password?', 'Passwords you reset from now on will use the new default password. Continue?', { okText: 'Yes', cancelText: 'No', kind: 'question' });
+    if (!yes) return;
+    try {
+      await post('/api/admin/default-password', { password: pw });
+      notice({ type: 'success', iconName: 'key', title: 'Default password saved', message: 'Use "Reset password" under Users to apply it to a person.' });
+      renderSettings(view, ctx);
+    } catch (ex) { toast(ex.message, 'error'); }
+  });
 
   const reload = async () => { ctx.meta.categories = (await get('/api/meta')).categories; renderSettings(view, ctx); };
   $$('[data-save]', view).forEach((b) => b.addEventListener('click', async () => {
@@ -402,7 +472,7 @@ export async function renderSettings(view, ctx) {
     form.append('file', file);
     try {
       await api('/api/admin/logo', { method: 'POST', form });
-      toast('Logo saved – everyone will see it from now on');
+      toast('Logo saved, everyone will see it from now on');
       showLogo(true);
     } catch (ex) { toast(ex.message, 'error'); }
     e.target.value = '';

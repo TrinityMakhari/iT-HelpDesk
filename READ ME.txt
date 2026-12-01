@@ -9,5 +9,41 @@ supervisors and the System Administrator to approve.
 Deploy it by connecting this folder's Git repository to Netlify (drag-and-drop
 deploys do not include the server or database).
 
-First login:  admin@edu.limpopo.gov.za  /  ChangeMe@2026
-(you are asked to change this password the first time you log in)
+BEFORE THE FIRST DEPLOY - set the first admin password
+  In Netlify: Site configuration -> Environment variables -> add
+      HELPDESK_ADMIN_PASSWORD = <a strong password only you know>
+  If you skip this, the first password is the public default below, and anyone
+  who reads this file could log in first and take over the admin account.
+  (The variable is only read when the database is empty, i.e. the very first run.)
+
+First login:  admin@edu.limpopo.gov.za  /  your HELPDESK_ADMIN_PASSWORD
+              (or ChangeMe@2026 if you did not set it)
+You are asked to change this password the first time you log in.
+
+Forgot password: there is no email service yet, so "Forgot password" sends an
+in-app notification to the supervisors (and admins), who set a temporary
+password under Users. Admin accounts can only be reset by another admin.
+
+------------------------------------------------------------------------------
+WEBSITE CHECKLIST (added 1 Dec 2026)
+
+Custom domain
+  Netlify -> Domain management -> Add a domain (e.g. helpdesk.yourdomain.co.za),
+  then add the DNS record Netlify shows you and wait for the free HTTPS certificate.
+  Every deploy runs scripts/seo-build.mjs, which writes the site address into the
+  canonical links, Open Graph tags, robots.txt and sitemap.xml. It uses Netlify's
+  URL variable (your custom domain once it is set as primary). To force an address,
+  add the environment variable SITE_URL = https://your-domain, then redeploy.
+
+Contact details, analytics: edit public/js/site-config.js
+  - Address and switchboard are the Department head office (gov.za directory).
+  - Fill in itPhone, itEmail and hours for the IT office; they stay hidden while empty.
+  - Analytics: set provider + id (Plausible, Cloudflare Web Analytics, GoatCounter or GA4).
+    Analytics only load after the visitor clicks "Accept all" on the cookie banner.
+
+Pages: index.html (opens straight on the log-in page), privacy.html, terms.html, 404.html, thank-you.html.
+  Ask the Department's Information Officer / legal advisor to approve the privacy
+  policy and terms before going live.
+
+Icons and sharing image: favicon.ico, favicon.svg, apple-touch-icon.png,
+  icon-192.png, icon-512.png, icon-maskable-512.png, site.webmanifest, og-image.png.

@@ -1,6 +1,6 @@
 // Login, registration, forgot-password and reset-password pages.
-import { api, ensureCsrf, get } from './api.js';
-import { $, $$, esc, icon, busy, bindStrength, applyLogo } from './ui.js';
+import { api, ensureCsrf, get, deviceInfo } from './api.js';
+import { $, $$, esc, icon, busy, bindStrength, applyLogo, notice, errorNotice, validate, fieldError, looksLikeEmail } from './ui.js';
 
 const page = document.body.dataset.page;
 const params = new URLSearchParams(location.search);
@@ -27,29 +27,53 @@ function show(kind, text) {
     : '';
 }
 
-function bindReveal() {
-  const btn = $('#reveal');
-  if (!btn) return;
-  btn.addEventListener('click', () => {
-    const p = $('#password');
-    p.type = p.type === 'password' ? 'text' : 'password';
-    btn.textContent = p.type === 'password' ? 'Show' : 'Hide';
-  });
+const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+
+/** Pop-up screens for each reason a login can fail. */
+function loginFailed(ex) {
+  const d = ex.data || {};
+  const it = 'Contact the IT office if you need help.';
+  switch (d.code) {
+    case 'BAD_CREDENTIALS':
+      return notice({ type: 'error', iconName: 'key', title: 'Incorrect email or password',
+        message: d.attemptsLeft !== undefined && d.attemptsLeft <= 2
+          ? `Check your details and try again. ${d.attemptsLeft} attempt${d.attemptsLeft === 1 ? '' : 's'} left before your account is locked for 15 minutes.`
+          : 'Check your work email and password and try again. Passwords are case-sensitive.',
+        actions: [{ text: 'Forgot password?', kind: 'ghost', href: 'forgot.html' }, { text: 'Try again', kind: 'primary' }] });
+    case 'LOCKED':
+      return notice({ type: 'locked', title: 'Account locked',
+        message: 'There were too many failed login attempts, so your account is locked for 15 minutes to keep it safe.',
+        detail: 'Wait 15 minutes, or ask IT to unlock it for you.', actions: [{ text: 'OK', kind: 'primary' }] });
+    case 'PENDING':
+      return notice({ type: 'pending', title: 'Waiting for approval',
+        message: 'Your account has been created but the System Administrator still needs to review and approve it. You will be able to log in once it is approved.',
+        actions: [{ text: 'OK', kind: 'primary' }] });
+    case 'REJECTED':
+      return notice({ type: 'blocked', iconName: 'userX', title: 'Registration not approved', message: ex.message.replace(/ Contact.*$/, ''), detail: it });
+    case 'DEACTIVATED':
+      return notice({ type: 'blocked', title: 'Account deactivated', message: 'Your account has been deactivated, so you cannot log in.', detail: it });
+    case 'NOT_EMPLOYEE':
+      return notice({ type: 'blocked', iconName: 'idcard', title: 'Not on the employee records', message: ex.message });
+    default:
+      return errorNotice(ex, 'Could not log you in');
+  }
 }
 
 async function login() {
   $('#ic-mail').innerHTML = icon('mail');
   $('#ic-lock').innerHTML = icon('lock');
-  bindReveal();
-  if (params.get('expired')) show('err', 'Your session has expired. Please log in again.');
-  if (params.get('timeout')) show('err', 'You were logged out after 20 minutes of inactivity to keep your account safe.');
-  if (params.get('logout')) show('ok', 'You have been logged out.');
-  if (params.get('reset')) show('ok', 'Password changed. You can now log in.');
+  const said = ['expired', 'timeout', 'logout', 'reset'].find((k) => params.get(k));
+  if (said) history.replaceState(null, '', 'login.html' + (params.get('next') ? '?next=' + encodeURIComponent(params.get('next')) : ''));
+  if (said === 'expired') notice({ type: 'warning', iconName: 'clock', title: 'Session expired', message: 'Your session has expired. Please log in again to continue.' });
+  if (said === 'timeout') notice({ type: 'locked', iconName: 'shieldCheck', title: 'Logged out for your safety', message: 'You were logged out after 20 minutes without activity, so nobody can use your account on this computer.' });
+  if (said === 'logout') notice({ type: 'logout', title: 'You have been logged out', message: 'Thank you for using the IT Helpdesk. See you next time.', autoClose: 3500 });
+  if (said === 'reset') notice({ type: 'success', iconName: 'key', title: 'Password changed', message: 'Your new password is saved. You can log in with it now.' });
 
   // Already logged in? Go straight in.
   try {
     await api('/api/auth/me', { noRedirect: true });
-    location.replace('app.html');
+    const nx = params.get('next');
+    location.replace('app.html' + (nx && nx.startsWith('#/') ? nx : ''));
     return;
   } catch { /* not logged in */ }
 
@@ -60,20 +84,32 @@ async function login() {
   $('#form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = $('#email').value.trim(), password = $('#password').value;
-    if (!email || !password) return show('err', 'Enter your email and password.');
+    if (!validate($('#form'), [
+      [$('#email'), (v) => !v ? 'Enter your work email address.' : !looksLikeEmail(v) ? 'This does not look like an email address, e.g. name@edu.limpopo.gov.za' : ''],
+      [$('#password'), (v, el) => !el.value ? 'Enter your password.' : ''],
+    ])) return;
     const btn = $('#submit');
     busy(btn, true);
     try {
       await ensureCsrf();
-      const me = await api('/api/auth/login', { method: 'POST', body: { email, password }, noRedirect: true });
+      const me = await api('/api/auth/login', { method: 'POST', body: { email, password, device: deviceInfo() }, noRedirect: true });
       const next = params.get('next');
-      location.replace(me.mustChangePassword ? 'app.html#/profile?force=1'
-        : 'app.html' + (next && next.startsWith('#/') ? next : ''));
+      const target = me.mustChangePassword ? 'app.html#/profile?force=1' : 'app.html' + (next && next.startsWith('#/') ? next : '');
+      if (me.mustChangePassword) {
+        await notice({ type: 'info', iconName: 'key', title: 'Choose your own password',
+          message: 'You logged in with a temporary password. For your security, set a new password before you continue.',
+          actions: [{ text: 'Continue', kind: 'primary' }], dismissible: false });
+      } else {
+        await notice({ type: 'success', iconName: 'userCheck', title: `Welcome back${firstName(me.fullName) ? ', ' + firstName(me.fullName) : ''}!`,
+          message: 'Login successful. Taking you to your dashboard…', autoClose: 1600, dismissible: false });
+      }
+      location.replace(target);
     } catch (ex) {
-      show('err', ex.message);
-      $('#password').value = '';
-      $('#password').focus();
       busy(btn, false);
+      $('#password').value = '';
+      await loginFailed(ex);
+      if (ex.data && ex.data.code === 'BAD_CREDENTIALS') fieldError($('#password'), 'Incorrect email or password. Passwords are case-sensitive.');
+      $('#password').focus();
     }
   });
 }
@@ -92,7 +128,10 @@ async function register() {
   $('#verify').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = $('#email').value.trim(), staffNumber = $('#staffNumber').value.trim();
-    if (!email || !staffNumber) return show('err', 'Enter your work email and staff number.');
+    if (!validate($('#verify'), [
+      [$('#email'), (v) => !v ? 'Enter your work email address.' : !looksLikeEmail(v) ? 'This does not look like an email address.' : ''],
+      [$('#staffNumber'), (v) => !v ? 'Enter your staff (Persal) number.' : ''],
+    ])) return;
     const btn = $('#verify-btn');
     busy(btn, true);
     try {
@@ -108,7 +147,7 @@ async function register() {
       step(2);
       $('#password').focus();
     } catch (ex) {
-      show('err', ex.message);
+      errorNotice(ex, "We couldn't verify your details");
     } finally {
       busy(btn, false);
     }
@@ -123,21 +162,23 @@ async function register() {
   $('#form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData($('#form')).entries());
-    if (!f.password) return show('err', 'Choose a password.');
-    if (f.password !== f.confirm) return show('err', 'The two passwords do not match.');
+    if (!validate($('#form'), [
+      [$('#password'), (v, el) => !el.value ? 'Choose a password.' : ''],
+      [$('#confirm'), (v, el) => !el.value ? 'Type the same password again.' : el.value !== $('#password').value ? 'The two passwords do not match.' : ''],
+    ])) return;
     const btn = $('#submit');
     busy(btn, true);
     try {
       await ensureCsrf();
-      const res = await api('/api/auth/register', {
+      await api('/api/auth/register', {
         method: 'POST', noRedirect: true,
-        body: { ...verified, phone: f.phone.trim(), location: f.location.trim(), password: f.password },
+        body: { ...verified, phone: f.phone.trim(), location: f.location.trim(), password: f.password, requestedRole: f.requestedRole || 'EMPLOYEE' },
       });
-      $('#form').classList.add('hidden');
-      $('#steps').classList.add('hidden');
-      show('ok', res.message);
+      const nm = ($('#who b') && $('#who b').textContent.trim().split(/\s+/)[0]) || '';
+      location.replace('thank-you.html?for=register' + (nm ? '&name=' + encodeURIComponent(nm) : ''));
+      return;
     } catch (ex) {
-      show('err', ex.message);
+      errorNotice(ex, 'Could not create your account');
     } finally {
       busy(btn, false);
     }
@@ -148,16 +189,16 @@ async function forgot() {
   $('#form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = $('#email').value.trim();
-    if (!email) return show('err', 'Enter your email address.');
+    if (!validate($('#form'), [[$('#email'), (v) => !v ? 'Enter the work email address you use to log in.' : !looksLikeEmail(v) ? 'This does not look like an email address.' : '']])) return;
     const btn = $('#submit');
     busy(btn, true);
     try {
       await ensureCsrf();
-      const res = await api('/api/auth/forgot', { method: 'POST', body: { email }, noRedirect: true });
-      $('#form').classList.add('hidden');
-      show('ok', res.message);
+      await api('/api/auth/forgot', { method: 'POST', body: { email }, noRedirect: true });
+      location.replace('thank-you.html?for=forgot');
+      return;
     } catch (ex) {
-      show('err', ex.message);
+      errorNotice(ex, 'Could not send your request');
     } finally {
       busy(btn, false);
     }
@@ -177,7 +218,10 @@ async function reset() {
   $('#form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const password = $('#password').value;
-    if (password !== $('#confirm').value) return show('err', 'The two passwords do not match.');
+    if (!validate($('#form'), [
+      [$('#password'), (v, el) => !el.value ? 'Choose a new password.' : ''],
+      [$('#confirm'), (v, el) => el.value !== $('#password').value ? 'The two passwords do not match.' : ''],
+    ])) return;
     const btn = $('#submit');
     busy(btn, true);
     try {
@@ -185,7 +229,7 @@ async function reset() {
       await api('/api/auth/reset', { method: 'POST', body: { token, password }, noRedirect: true });
       location.replace('login.html?reset=1');
     } catch (ex) {
-      show('err', ex.message);
+      errorNotice(ex, 'Could not change your password');
       busy(btn, false);
     }
   });
