@@ -88,6 +88,12 @@ const P = {
   idcard: "<path d=\"M16 10h2\" /> <path d=\"M16 14h2\" /> <path d=\"M6.17 15a3 3 0 0 1 5.66 0\" /> <circle cx=\"9\" cy=\"11\" r=\"2\" /> <rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"2\" />",
   userX: "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" /> <line x1=\"17\" x2=\"22\" y1=\"8\" y2=\"13\" /> <line x1=\"22\" x2=\"17\" y1=\"8\" y2=\"13\" />",
   userCheck: "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" /> <polyline points=\"16 11 18 13 22 9\" />",
+  eyeOff: "<path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\" /> <path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\" /> <path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\" /> <path d=\"m2 2 20 20\" />",
+  hourglass: "<path d=\"M5 22h14\" /> <path d=\"M5 2h14\" /> <path d=\"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22\" /> <path d=\"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2\" />",
+  wifiOff: "<path d=\"M12 20h.01\" /> <path d=\"M8.5 16.429a5 5 0 0 1 7 0\" /> <path d=\"M5 12.859a10 10 0 0 1 5.17-2.69\" /> <path d=\"M19 12.859a10 10 0 0 0-2.007-1.523\" /> <path d=\"M2 8.82a15 15 0 0 1 4.177-2.643\" /> <path d=\"M22 8.82a15.4 15.4 0 0 0-11.288-3.764\" /> <path d=\"m2 2 20 20\" />",
+  ban: "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m4.9 4.9 14.2 14.2\" />",
+  xCircle: "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m15 9-6 6\" /> <path d=\"m9 9 6 6\" />",
+  shieldCheck: "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\" /> <path d=\"m9 12 2 2 4-4\" />",
 };
 export function icon(name, cls = '') {
   return `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.help}</svg>`;
@@ -99,15 +105,15 @@ export function parseDate(s) { return s ? new Date(s) : null; }
 const pad = (n) => String(n).padStart(2, '0');
 export function fmtDate(s) {
   const d = parseDate(s);
-  return d ? `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}` : '—';
+  return d ? `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}` : 'N/A';
 }
 export function fmtDateTime(s) {
   const d = parseDate(s);
-  return d ? `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}` : '—';
+  return d ? `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}` : 'N/A';
 }
 export function ago(s) {
   const d = parseDate(s);
-  if (!d) return '—';
+  if (!d) return 'N/A';
   const sec = Math.round((Date.now() - d.getTime()) / 1000);
   if (sec < 45) return 'just now';
   const min = Math.round(sec / 60);
@@ -163,14 +169,14 @@ export const catIcon = (i) => icon(i || 'help');
 export function slaInfo(t) {
   const active = ['OPEN', 'IN_PROGRESS', 'ON_HOLD'].includes(t.status);
   if (!active) {
-    if (t.status === 'CANCELLED') return { cls: 'done', text: '—', pct: 0 };
+    if (t.status === 'CANCELLED') return { cls: 'done', text: 'N/A', pct: 0 };
     return t.slaBreached
       ? { cls: 'late', text: 'SLA missed', pct: 100 }
       : { cls: 'ok', text: 'SLA met', pct: 100 };
   }
   if (t.status === 'ON_HOLD') return { cls: 'paused', text: 'Paused', pct: 50 };
   const due = parseDate(t.resolveDue), start = parseDate(t.createdAt);
-  if (!due) return { cls: 'done', text: '—', pct: 0 };
+  if (!due) return { cls: 'done', text: 'N/A', pct: 0 };
   const now = Date.now();
   const left = (due - now) / 60000;
   const total = Math.max(1, (due - start) / 60000);
@@ -187,6 +193,8 @@ export function slaBadge(t) {
 
 // ------------------------------------------------------------------ toasts / modals
 export function toast(message, type = 'success') {
+  // Errors get a proper pop-up screen; quick confirmations stay as small toasts.
+  if (type === 'error') { notice({ type: 'error', message }); return; }
   let box = $('.toasts');
   if (!box) {
     box = document.createElement('div');
@@ -201,6 +209,259 @@ export function toast(message, type = 'success') {
   setTimeout(() => t.remove(), type === 'error' ? 6000 : 3500);
 }
 
+// ------------------------------------------------------------------ message boxes (window style)
+const APP_ICON = '<svg class="win-app" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="wa" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#14b8a6"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#wa)"/><g transform="translate(5 5) scale(.9167)" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z"/><path d="M21 16v2a4 4 0 0 1-4 4h-5"/></g></svg>';
+const WIN_SVG = {
+  min: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6.5h9"/></svg>',
+  max: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9"/></svg>',
+  restore: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7"/><path d="M3.5 3.5v-2h7v7h-2"/></svg>',
+  close: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg>',
+};
+export function winBar(title) {
+  return `<div class="win-bar">${APP_ICON}<span class="win-title">${esc(title)}</span><div class="win-ctrl">
+    <button type="button" class="w-min" aria-label="Minimise" title="Minimise">${WIN_SVG.min}</button>
+    <button type="button" class="w-max" aria-label="Maximise" title="Maximise">${WIN_SVG.max}</button>
+    <button type="button" class="w-close" aria-label="Close" title="Close">${WIN_SVG.close}</button></div></div>`;
+}
+/** Minimise (to a small bar at the bottom left), maximise (full screen) and close buttons for a window. */
+export function bindWindow(back, win, onClose) {
+  const bar = $('.win-bar', win);
+  const maxBtn = $('.w-max', bar);
+  const setMax = (on) => {
+    back.classList.toggle('maxed', on); win.classList.toggle('maxed', on);
+    maxBtn.innerHTML = on ? WIN_SVG.restore : WIN_SVG.max;
+    maxBtn.title = on ? 'Restore down' : 'Maximise'; maxBtn.setAttribute('aria-label', maxBtn.title);
+  };
+  const setMini = (on) => {
+    back.classList.toggle('mini', on); win.classList.toggle('mini', on);
+    if (on) setMax(false);
+    $('.w-min', bar).title = on ? 'Restore' : 'Minimise';
+  };
+  $('.w-min', bar).addEventListener('click', (e) => { e.stopPropagation(); setMini(!win.classList.contains('mini')); });
+  maxBtn.addEventListener('click', (e) => { e.stopPropagation(); setMini(false); setMax(!win.classList.contains('maxed')); });
+  $('.w-close', bar).addEventListener('click', (e) => { e.stopPropagation(); onClose(); });
+  bar.addEventListener('click', () => { if (win.classList.contains('mini')) setMini(false); });
+  bar.addEventListener('dblclick', (e) => { if (!e.target.closest('.win-ctrl') && !win.classList.contains('mini')) setMax(!win.classList.contains('maxed')); });
+  return { isMini: () => win.classList.contains('mini') };
+}
+
+// Classic message-box symbols, drawn as solid shapes so they read at a glance.
+const SYMBOL = {
+  error: ['#e11d48', '<path d="M17 17l14 14M31 17L17 31" stroke="#fff" stroke-width="4" stroke-linecap="round"/>'],
+  warning: [null, '<path d="M24 4L45 42H3Z" fill="#f2b01e" stroke="#c98d00" stroke-width="1.5" stroke-linejoin="round"/><path d="M24 17v12" stroke="#1e1e1e" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="35.5" r="2.6" fill="#1e1e1e"/>'],
+  info: ['#1f5eff', '<circle cx="24" cy="14.5" r="3" fill="#fff"/><path d="M24 21.5V35" stroke="#fff" stroke-width="4.4" stroke-linecap="round"/>'],
+  question: ['#1f5eff', '<path d="M18.5 18.5a5.6 5.6 0 1 1 8.4 4.9c-1.8 1-2.9 2.3-2.9 4.3v1.3" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/><circle cx="24" cy="35.5" r="2.6" fill="#fff"/>'],
+  success: ['#12a150', '<path d="M15 24.5l6 6 12-13" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'],
+};
+const NOTICE_LOOK = {
+  success: { sym: 'success', title: 'Done', caption: 'Success' },
+  error: { sym: 'error', title: "That didn't work", caption: 'Error' },
+  warning: { sym: 'warning', title: 'Please note', caption: 'Warning' },
+  info: { sym: 'info', title: 'Information', caption: 'Information' },
+  question: { sym: 'question', title: 'Are you sure?', caption: 'Confirm' },
+  pending: { color: '#7c3aed', icon: 'hourglass', title: 'Waiting for approval', caption: 'Account review' },
+  locked: { color: '#d97706', icon: 'lock', title: 'Account locked', caption: 'Security' },
+  blocked: { sym: 'error', title: 'Access not allowed', caption: 'Access denied' },
+  offline: { color: '#5f6b66', icon: 'wifiOff', title: 'No connection', caption: 'Network' },
+  logout: { color: '#12a150', icon: 'logout', title: 'Logged out', caption: 'Log out' },
+};
+function symbol(type, iconName) {
+  const look = NOTICE_LOOK[type] || NOTICE_LOOK.info;
+  const ring = (color, inner) => `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="${color}"/>${inner}</svg>`;
+  const glyph = (name) => `<g transform="translate(12 12)" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${P[name] || P.help}</g>`;
+  // A specific picture (e.g. a key for passwords) sits inside the coloured circle of the message type.
+  if (iconName && P[iconName]) {
+    const color = look.color || (SYMBOL[look.sym] && SYMBOL[look.sym][0]) || (look.sym === 'warning' ? '#b7791f' : '#2363a8');
+    return ring(color, glyph(iconName));
+  }
+  if (look.sym) { const [color, inner] = SYMBOL[look.sym]; return color ? ring(color, inner) : `<svg viewBox="0 0 48 48" aria-hidden="true">${inner}</svg>`; }
+  return ring(look.color, glyph(look.icon));
+}
+
+/**
+ * Message box in a window with minimise / maximise / close.
+ * actions: [{ text, kind: 'primary'|'ghost'|'danger', value, href }]; resolves with the chosen value
+ * (or null when closed). autoClose (ms) closes it by itself.
+ */
+export function notice({ type = 'info', title, message = '', detail = '', iconName, actions, autoClose = 0, dismissible = true } = {}) {
+  const look = NOTICE_LOOK[type] || NOTICE_LOOK.info;
+  const acts = actions || (autoClose ? [] : [{ text: 'OK', kind: 'primary', value: true }]);
+  // Only one message box at a time: a newer message replaces an older one.
+  $$('.notice-back').forEach((n) => n._close && n._close(null));
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'notice-back';
+    const alert = ['error', 'blocked', 'locked', 'warning', 'question'].includes(type);
+    back.innerHTML = `
+      <div class="win n-${esc(type)}" role="${alert ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="notice-t" aria-describedby="notice-m">
+        ${winBar(look.caption + ' | DoE IT Helpdesk')}
+        <div class="win-body"><div class="mb-ic">${symbol(type, iconName)}</div>
+          <div class="grow"><h2 id="notice-t">${esc(title || look.title)}</h2>
+          ${message ? `<p id="notice-m">${esc(message)}</p>` : '<p id="notice-m" class="hidden"></p>'}
+          ${detail ? `<p class="notice-detail">${esc(detail)}</p>` : ''}</div></div>
+        ${acts.length ? `<div class="win-foot">${acts.map((a, i) => a.href
+          ? `<a class="btn ${esc(a.kind || 'ghost')}" href="${esc(a.href)}" data-i="${i}">${esc(a.text)}</a>`
+          : `<button type="button" class="btn ${esc(a.kind || '')}" data-i="${i}">${esc(a.text)}</button>`).join('')}</div>` : ''}
+        ${autoClose ? `<div class="notice-bar"><span style="animation-duration:${+autoClose}ms"></span></div>` : ''}
+      </div>`;
+    const prevFocus = document.activeElement;
+    document.body.appendChild(back);
+    const win = $('.win', back);
+    let timer = null;
+    const close = (v) => {
+      if (!back.isConnected) return;
+      clearTimeout(timer);
+      document.removeEventListener('keydown', onKey, true);
+      back.classList.add('out');
+      setTimeout(() => back.remove(), 140);
+      if (prevFocus && prevFocus.focus && document.contains(prevFocus)) { try { prevFocus.focus(); } catch (e) { /* ignore */ } }
+      resolve(v);
+    };
+    back._close = close;
+    // The close (X) button counts as "No" / "Cancel".
+    const cancelValue = (() => { const c = acts.find((a) => a.cancel); return c ? c.value : null; })();
+    const w = bindWindow(back, win, () => close(cancelValue));
+    if (!dismissible && !acts.length) $('.w-close', win).disabled = true;
+    const onKey = (e) => {
+      if (w.isMini()) return;
+      if (e.key === 'Escape' && dismissible) { e.stopPropagation(); close(cancelValue); }
+      if (e.key === 'Tab') { // keep keyboard focus inside the message box
+        const f = $$('button:not([disabled]), a[href]', win);
+        if (!f.length) return;
+        const first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    $$('[data-i]', win).forEach((b) => b.addEventListener('click', (e) => {
+      const a = acts[+b.dataset.i];
+      if (a.onClick) a.onClick(e);
+      if (!a.href) close(a.value === undefined ? true : a.value);
+    }));
+    const focusTarget = $('.win-foot .primary, .win-foot .danger, .win-foot .btn', win) || $('.w-close', win);
+    setTimeout(() => focusTarget && focusTarget.focus(), 30);
+    if (autoClose) timer = setTimeout(() => close(true), autoClose);
+  });
+}
+
+/** Pop-up for a failed request, worded by what went wrong. */
+export function errorNotice(ex, fallbackTitle) {
+  const status = ex && ex.status;
+  if (status === 0) return notice({ type: 'offline', message: 'We could not reach the helpdesk server. Check your network or Wi-Fi connection and try again.' });
+  if (status === 429) return notice({ type: 'warning', iconName: 'clock', title: 'Too many attempts', message: ex.message });
+  if (status === 403) return notice({ type: 'blocked', title: 'Not allowed', message: ex.message });
+  if (status >= 500) return notice({ type: 'error', title: 'Server problem', message: ex.message || 'Something went wrong on our side. Please try again in a moment.' });
+  return notice({ type: 'error', title: fallbackTitle, message: (ex && ex.message) || 'Something went wrong.' });
+}
+
+// ------------------------------------------------------------------ inline form errors
+/** Mark one field as wrong, with the reason shown right under it. Returns false so callers can `return fieldError(...)`. */
+export function fieldError(input, message) {
+  if (!input) return false;
+  const field = input.closest('.field') || input.parentElement;
+  input.classList.add('invalid');
+  input.setAttribute('aria-invalid', 'true');
+  let box = field.querySelector('.field-err');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'field-err';
+    box.id = (input.id || input.name || 'f') + '-err';
+    box.setAttribute('role', 'alert');
+    field.appendChild(box);
+  }
+  box.innerHTML = `${icon('alert', 'sm')}<span>${esc(message)}</span>`;
+  input.setAttribute('aria-describedby', box.id);
+  if (!input.dataset.errBound) {
+    input.dataset.errBound = '1';
+    input.addEventListener('input', () => clearFieldError(input));
+  }
+  return false;
+}
+export function clearFieldError(input) {
+  if (!input) return;
+  input.classList.remove('invalid');
+  input.removeAttribute('aria-invalid');
+  const field = input.closest('.field') || input.parentElement;
+  const box = field && field.querySelector('.field-err');
+  if (box) { box.remove(); input.removeAttribute('aria-describedby'); }
+}
+export function clearErrors(form) { $$('.invalid', form).forEach(clearFieldError); }
+/** Checks fields in order and puts the cursor in the first one that is wrong. rules: [[input, test(value) -> message|''], ...] */
+export function validate(form, rules) {
+  clearErrors(form);
+  let first = null;
+  rules.forEach(([input, test]) => {
+    const msg = test((input.value || '').trim(), input);
+    if (msg) { fieldError(input, msg); if (!first) first = input; }
+  });
+  if (first) first.focus();
+  return !first;
+}
+export const looksLikeEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+
+// ------------------------------------------------------------------ show / hide password
+// Every password box in the system gets an eye button and a Caps Lock warning, including ones added later.
+function enhancePassword(input) {
+  if (input.dataset.pwt) return;
+  input.dataset.pwt = '1';
+  let wrap = input.parentElement;
+  if (!wrap.classList.contains('input-icon')) {
+    wrap = document.createElement('span');
+    wrap.className = 'pw-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+  }
+  wrap.classList.add('has-pwt');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pw-toggle';
+  btn.tabIndex = 0;
+  const label = input.labels && input.labels[0] ? input.labels[0].textContent.replace('*', '').trim().toLowerCase() : 'password';
+  const paint = () => {
+    const shown = input.type === 'text';
+    btn.innerHTML = icon(shown ? 'eyeOff' : 'eye');
+    btn.setAttribute('aria-label', (shown ? 'Hide ' : 'Show ') + label);
+    btn.setAttribute('aria-pressed', String(shown));
+    btn.title = shown ? 'Hide password' : 'Show password';
+  };
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the box
+  btn.addEventListener('click', () => {
+    const pos = input.selectionStart;
+    input.type = input.type === 'password' ? 'text' : 'password';
+    paint();
+    input.focus();
+    try { input.setSelectionRange(pos, pos); } catch (e) { /* ignore */ }
+  });
+  paint();
+  wrap.appendChild(btn);
+  const caps = document.createElement('div');
+  caps.className = 'caps-warn hidden';
+  caps.innerHTML = `${icon('alert', 'sm')}<span>Caps Lock is on</span>`;
+  wrap.insertAdjacentElement('afterend', caps);
+  const check = (e) => { if (e.getModifierState) caps.classList.toggle('hidden', !e.getModifierState('CapsLock')); };
+  input.addEventListener('keydown', check);
+  input.addEventListener('keyup', check);
+  input.addEventListener('blur', () => caps.classList.add('hidden'));
+  // Hide the password again when the form is submitted or reset, so it is never left on screen.
+  const form = input.form;
+  if (form) {
+    const hideAgain = () => { if (input.type === 'text') { input.type = 'password'; paint(); } };
+    form.addEventListener('submit', hideAgain);
+    form.addEventListener('reset', hideAgain);
+  }
+}
+export function enhancePasswords(root = document) {
+  root.querySelectorAll('input[type=password]:not([data-pwt])').forEach(enhancePassword);
+}
+if (typeof document !== 'undefined') {
+  const start = () => {
+    enhancePasswords();
+    new MutationObserver(() => enhancePasswords()).observe(document.body, { childList: true, subtree: true });
+  };
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+}
+
 /**
  * Opens a modal. `body` is HTML. onSubmit(form, close) may return a promise;
  * thrown errors are shown inside the modal.
@@ -209,7 +470,8 @@ export function modal({ title, body, submitText = 'Save', submitClass = 'primary
   const back = document.createElement('div');
   back.className = 'modal-back';
   back.innerHTML = `
-    <form class="modal ${wide ? 'wide' : ''}" novalidate>
+    <form class="modal ${wide ? 'wide' : ''}" novalidate role="dialog" aria-modal="true">
+      ${winBar(title + ' | DoE IT Helpdesk')}
       <div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
       <div class="modal-body"><div class="form-error hidden" data-err></div>${body}</div>
       <div class="modal-foot">
@@ -223,7 +485,7 @@ export function modal({ title, body, submitText = 'Save', submitClass = 'primary
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   $$('[data-close]', back).forEach((b) => b.addEventListener('click', close));
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  bindWindow(back, form, close);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!onSubmit) return close();
@@ -246,16 +508,13 @@ export function modal({ title, body, submitText = 'Save', submitClass = 'primary
   return { form, close };
 }
 
-export function confirmBox(title, message, { danger = false, okText = 'Confirm' } = {}) {
-  return new Promise((resolve) => {
-    let done = false;
-    const m = modal({
-      title, body: `<p class="muted">${esc(message)}</p>`, submitText: okText, submitClass: danger ? 'danger' : 'primary',
-      onSubmit: async (f, close) => { done = true; close(); resolve(true); },
-    });
-    const obs = new MutationObserver(() => { if (!document.body.contains(m.form)) { obs.disconnect(); if (!done) resolve(false); } });
-    obs.observe(document.body, { childList: true });
-  });
+/** Yes / No (or OK / Cancel) question. Resolves true for Yes/OK and false for No/Cancel/close. */
+export function confirmBox(title, message, { danger = false, okText = 'Yes', cancelText, kind } = {}) {
+  if (!cancelText) cancelText = okText === 'Yes' ? 'No' : 'Cancel';
+  return notice({
+    type: kind || (danger ? 'warning' : 'question'), title, message,
+    actions: [{ text: okText, kind: danger ? 'danger' : 'primary', value: true }, { text: cancelText, value: false, cancel: true }],
+  }).then((v) => v === true);
 }
 
 export function busy(btn, on) {
@@ -354,6 +613,12 @@ export function markdown(src) {
     const l = raw.trim();
     let m;
     if (!l) { closeList(); continue; }
+    if ((m = l.match(/^!\[([^\]]*)\]\((kb\/[\w.-]+\.(?:png|jpe?g|webp|svg)|img:\d+)\)$/))) {
+      closeList();
+      const src = m[2].indexOf('img:') === 0 ? '' : m[2];
+      out += `<figure class="kb-fig"><img ${src ? `src="${src}"` : `data-kbimg="${m[2].slice(4)}"`} alt="${m[1]}" loading="lazy">${m[1] ? `<figcaption>${inline(m[1])}</figcaption>` : ''}</figure>`;
+      continue;
+    }
     if ((m = l.match(/^#{2,3}\s+(.*)/))) { closeList(); out += `<h2>${inline(m[1])}</h2>`; continue; }
     if ((m = l.match(/^\d+\.\s+(.*)/))) { if (list !== 'ol') { closeList(); out += '<ol>'; list = 'ol'; } out += `<li>${inline(m[1])}</li>`; continue; }
     if ((m = l.match(/^[-*]\s+(.*)/))) { if (list !== 'ul') { closeList(); out += '<ul>'; list = 'ul'; } out += `<li>${inline(m[1])}</li>`; continue; }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Rewritten on every Netlify deploy by scripts/seo-build.mjs with the site's real address. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>__SITE_URL__/</loc><priority>1.0</priority></url>
+  <url><loc>__SITE_URL__/register.html</loc><priority>0.6</priority></url>
+  <url><loc>__SITE_URL__/forgot.html</loc><priority>0.3</priority></url>
+  <url><loc>__SITE_URL__/privacy.html</loc><priority>0.4</priority></url>
+  <url><loc>__SITE_URL__/terms.html</loc><priority>0.4</priority></url>
+</urlset>

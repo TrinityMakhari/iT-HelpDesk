@@ -25,10 +25,14 @@ export async function api(path, { method = 'GET', body, form, raw = false, noRed
     opts.body = JSON.stringify(body);
   }
   let res;
+  const loading = (on) => { try { window.dispatchEvent(new CustomEvent('hd:loading', { detail: { on } })); } catch (e) { /* ignore */ } };
+  loading(true);
   try {
     res = await fetch(path, opts);
   } catch (e) {
     throw new ApiError('Cannot reach the server. Check your network connection.', 0, null);
+  } finally {
+    loading(false);
   }
   if (res.status === 401 && !noRedirect) {
     location.href = 'login.html?expired=1&next=' + encodeURIComponent(location.hash || '');
@@ -66,4 +70,18 @@ export function qs(params) {
   });
   const out = s.toString();
   return out ? '?' + out : '';
+}
+
+/** This browser's device ID (random, kept in browser storage) so the administrator can see which computer signed in. */
+export function deviceInfo() {
+  let id = null;
+  try {
+    id = localStorage.getItem('hd-device-id');
+    if (!id) {
+      const a = new Uint8Array(12); crypto.getRandomValues(a);
+      id = 'dev-' + Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('hd-device-id', id);
+    }
+  } catch (e) { id = null; }
+  return { id, screen: `${screen.width}x${screen.height}` };
 }

@@ -12,8 +12,36 @@ process.env.TZ = 'Africa/Johannesburg';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const readJson = (name) => JSON.parse(readFileSync(join(ROOT, name), 'utf8'));
-const FIRST_ADMIN_PASSWORD = 'ChangeMe@2026';
+// Set HELPDESK_ADMIN_PASSWORD in Netlify (Site settings -> Environment variables) BEFORE the first
+// deploy so the first admin password is not the public default printed in the README.
+const FIRST_ADMIN_PASSWORD = process.env.HELPDESK_ADMIN_PASSWORD || 'ChangeMe@2026';
 const SESSION_DAYS = 7;
+// Everything lives in one JSON document, so keep the ever-growing lists bounded.
+const MAX_AUDIT = 5000;
+const MAX_NOTIFICATIONS = 100;
+const PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
+const SEVERITIES = ['INFO', 'WARNING', 'OUTAGE'];
+const ROLES = ['EMPLOYEE', 'TECHNICIAN', 'SUPERVISOR', 'ADMIN'];
+
+/** Parse one CSV line, honouring "quoted, values" and "" escapes (Excel exports quote names with commas). */
+function csvRow(line) {
+  const out = [];
+  let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+/** Copy only the listed fields from the request body (stops clients overwriting id, views, author...). */
+const pick = (src, keys) => { const o = {}; keys.forEach((k) => { if (src && src[k] !== undefined) o[k] = src[k]; }); return o; };
 
 // Per-request state. Requests are handled one at a time (see index.mjs), so these are safe.
 let db = null;
@@ -30,6 +58,21 @@ function checkPassword(x, pw) {
   if (!salt || !hex) return false;
   const a = Buffer.from(hex, 'hex'), b = scryptSync(pw, salt, 64);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Help articles that come with the system are refreshed when a newer set ships, unless IT staff edited them.
+function syncKb() {
+  let seed;
+  try { seed = readJson('seed.json'); } catch (e) { return; }
+  const ver = seed.kbVersion || 1;
+  if ((db.kbVersion || 1) >= ver) return;
+  db.kb = db.kb || [];
+  seed.kb.forEach((a) => {
+    const ex = db.kb.find((x) => x.id === a.id);
+    if (!ex) db.kb.push(Object.assign({}, a));
+    else if (!ex.author && !ex.editedBy) Object.assign(ex, a, { views: ex.views || 0, helpfulVotes: ex.helpfulVotes || 0, createdAt: ex.createdAt || a.createdAt });
+  });
+  db.kbVersion = ver;
 }
 
 export function initState() {
@@ -53,10 +96,104 @@ export function initState() {
       sessions: {}, users: [admin], directory, emailDomains: d.emailDomains, attempts: {}, meta,
       tickets: [], kb: d.kb, assets: [], canned: d.canned, announcements: [],
       audit: directory.length ? [{ id: ++next, createdAt: now, actor: 'system', action: 'EMPLOYEE_RECORDS_IMPORTED', details: directory.length + ' added, 0 updated, 0 errors', ipAddress: '127.0.0.1' }] : [],
-      notifications: {}, nextId: next, nextTicket: 1,
+      notifications: {}, nextId: next, nextTicket: 1, kbVersion: d.kbVersion || 1,
     },
     logo: d.logo || null,
   };
+}
+
+// ------------------------------------------------------------ first admin login
+// Until the System Administrator has chosen their own password, they can always sign in with the
+// first password (ChangeMe@2026, or HELPDESK_ADMIN_PASSWORD if set). This also repairs the account if
+// it is missing, locked after failed attempts, deactivated or holds a different password.
+const DEFAULT_ADMIN_PASSWORD = 'ChangeMe@2026';
+function firstAdminLogin(body) {
+  const pw = body && body.password;
+  if (pw !== DEFAULT_ADMIN_PASSWORD && pw !== FIRST_ADMIN_PASSWORD) return;
+  const email = 'admin@' + String(db.emailDomains || '').split(',')[0].trim().toLowerCase();
+  if (String(body.email || '').trim().toLowerCase() !== email) return;
+  let x = db.users.find((y) => y.email.toLowerCase() === email);
+  if (x && x.ownPasswordSet) return;
+  if (!x) {
+    x = { id: db.users.some((y) => y.id === 1) ? ++db.nextId : 1, fullName: 'System Administrator', staffNumber: 'ADMIN001', email,
+      phone: null, departmentId: null, department: null, location: 'IT Office', createdAt: iso(), emailNotifications: true, lastLoginAt: null };
+    db.users.push(x);
+  }
+  if (x.role === 'ADMIN' && x.status === 'ACTIVE' && x.mustChangePassword && !x.lockedUntil && checkPassword(x, pw)) return;
+  Object.assign(x, { role: 'ADMIN', status: 'ACTIVE', mustChangePassword: true, failedAttempts: 0, lockedUntil: null, password: hashPassword(pw) });
+  audit('FIRST_ADMIN_LOGIN_RESTORED', 'Admin account unlocked for first-time login', email);
+}
+
+// ------------------------------------------------------------ sign-in log (which computer logged in to which account)
+// Browsers do not reveal a computer's network name, so each browser gets a random device ID (kept in its storage)
+// and the System Administrator can give that device a name, e.g. "Block B Office 12 desktop" or an asset tag.
+const MAX_SIGNINS = 3000;
+const KB_VERSION = 2; // bump together with "kbVersion" in seed.json when the built-in help articles change
+function parseUA(ua) {
+  ua = String(ua || '');
+  const os = /Windows NT 10/.test(ua) ? 'Windows 10/11' : /Windows NT 6\.3/.test(ua) ? 'Windows 8.1' : /Windows NT 6\.1/.test(ua) ? 'Windows 7'
+    : /Windows/.test(ua) ? 'Windows' : /Android ([\d.]+)/.test(ua) ? 'Android ' + RegExp.$1 : /iPhone|iPad/.test(ua) ? 'iOS'
+    : /Mac OS X/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : 'Unknown';
+  const browser = /Edg\/([\d]+)/.test(ua) ? 'Edge ' + RegExp.$1 : /OPR\/([\d]+)/.test(ua) ? 'Opera ' + RegExp.$1
+    : /Firefox\/([\d]+)/.test(ua) ? 'Firefox ' + RegExp.$1 : /Chrome\/([\d]+)/.test(ua) ? 'Chrome ' + RegExp.$1
+    : /Version\/([\d]+).*Safari/.test(ua) ? 'Safari ' + RegExp.$1 : 'Unknown';
+  const type = /iPad|Tablet/.test(ua) ? 'Tablet' : /Mobi|Android|iPhone/.test(ua) ? 'Phone' : 'Computer';
+  return { os, browser, type };
+}
+function recordSignin(x, email, success, reason, device) {
+  db.signins = db.signins || []; db.devices = db.devices || {};
+  const d = device && typeof device === 'object' ? device : {};
+  const devId = /^[a-z0-9-]{8,64}$/.test(String(d.id || '')) ? String(d.id) : null;
+  const info = parseUA(req.ua);
+  if (devId) {
+    const D = db.devices[devId] = db.devices[devId] || { name: null, assetTag: null, firstSeen: iso() };
+    Object.assign(D, { lastSeen: iso(), lastUser: x ? x.fullName : D.lastUser || null, os: info.os, browser: info.browser, type: info.type,
+      screen: String(d.screen || '').slice(0, 20) || D.screen || null, ip: req.ip });
+  }
+  db.signins.unshift({ id: id(), at: iso(), userId: x ? x.id : null, name: x ? x.fullName : null, email: String(email || '').slice(0, 160).toLowerCase(),
+    success, reason: reason || null, deviceId: devId, ip: req.ip, os: info.os, browser: info.browser, type: info.type });
+  if (db.signins.length > MAX_SIGNINS) db.signins.length = MAX_SIGNINS;
+}
+function signinDto(x) {
+  const d = (db.devices || {})[x.deviceId] || {};
+  return Object.assign({}, x, { deviceName: d.name || null, assetTag: d.assetTag || null });
+}
+
+// ------------------------------------------------------------ supervisor oversight
+function oversight(daysParam) {
+  const days = Math.min(365, Math.max(1, +daysParam || 30));
+  const since = new Date(Date.now() - days * 864e5);
+  const howOf = (s, t) => {
+    if (!s.assignee) return null;
+    if (s.assignedHow) return s.assignedHow;
+    const h = (t.history || []).slice().reverse().find((e) => e.action === 'Assigned' || e.action === 'Reassigned');
+    if (!h) return 'SUPERVISOR';
+    return /Automatically/.test(h.detail || '') ? 'AUTO' : /^Taken by/.test(h.detail || '') ? 'SELF' : 'SUPERVISOR';
+  };
+  const DONE = ['RESOLVED', 'CLOSED'];
+  const rows = db.tickets.filter((t) => ACTIVE.indexOf(t.summary.status) >= 0 || new Date(t.summary.updatedAt || t.summary.createdAt) > since).map((t) => {
+    const s = t.summary;
+    return { id: s.id, number: s.number, title: s.title, priority: s.priority, status: s.status, category: s.category,
+      requester: s.requester && s.requester.name, assignee: s.assignee ? s.assignee.name : null, assigneeId: s.assignee ? s.assignee.id : null,
+      how: howOf(s, t), assignedBy: s.assignedBy ? s.assignedBy.name : null, createdAt: s.createdAt, resolvedAt: s.resolvedAt || null,
+      solved: DONE.indexOf(s.status) >= 0, slaBreached: !!s.slaBreached };
+  }).sort((a, b) => (a.solved - b.solved) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  const active = db.users.filter((x) => x.status === 'ACTIVE');
+  const byRole = {}; ROLES.forEach((r) => { byRole[r] = active.filter((x) => x.role === r).length; });
+  const techs = db.users.filter((x) => x.role === 'TECHNICIAN' && x.status === 'ACTIVE').map((x) => {
+    const mine = rows.filter((r) => r.assigneeId === x.id);
+    return { id: x.id, name: x.fullName, location: x.location, open: mine.filter((r) => !r.solved && r.status !== 'CANCELLED').length,
+      solved: mine.filter((r) => r.solved).length, selfAssigned: mine.filter((r) => r.how === 'SELF').length,
+      assignedToThem: mine.filter((r) => r.how === 'SUPERVISOR' || r.how === 'ADMIN').length, auto: mine.filter((r) => r.how === 'AUTO').length,
+      lastLoginAt: x.lastLoginAt };
+  }).sort((a, b) => b.open - a.open || a.name.localeCompare(b.name));
+  return { days, totals: {
+      solved: rows.filter((r) => r.solved).length, unsolved: rows.filter((r) => !r.solved && r.status !== 'CANCELLED').length,
+      unassigned: rows.filter((r) => !r.solved && r.status !== 'CANCELLED' && !r.assignee).length,
+      selfAssigned: rows.filter((r) => r.how === 'SELF').length, assignedBySupervisor: rows.filter((r) => r.how === 'SUPERVISOR' || r.how === 'ADMIN').length,
+      autoAssigned: rows.filter((r) => r.how === 'AUTO').length },
+    users: { total: active.length, pending: db.users.filter((x) => x.status === 'PENDING').length, byRole },
+    technicians: techs, tickets: rows.slice(0, 300) };
 }
 
 // ------------------------------------------------------------ sessions
@@ -102,11 +239,14 @@ const TR = {
 };
 function audit(action, details, actor) {
   const u = me();
-  db.audit.unshift({ id: id(), actor: actor || (u ? u.email : 'system'), action, details: details || null, ipAddress: req.ip, createdAt: iso() });
+  db.audit.unshift({ id: id(), actor: String(actor || (u ? u.email : 'system')).slice(0, 200), action, details: details || null, ipAddress: req.ip, createdAt: iso() });
+  if (db.audit.length > MAX_AUDIT) db.audit.length = MAX_AUDIT;
 }
 function notify(uid, title, message, link) {
   if (!uid) return;
-  (db.notifications[uid] = db.notifications[uid] || []).unshift({ id: id(), title, message, link: link || null, read: false, createdAt: iso() });
+  const L = (db.notifications[uid] = db.notifications[uid] || []);
+  L.unshift({ id: id(), title, message, link: link || null, read: false, createdAt: iso() });
+  if (L.length > MAX_NOTIFICATIONS) L.length = MAX_NOTIFICATIONS;
 }
 function notifyManagers(title, message, link, exceptId) {
   db.users.filter((u) => u.role === 'SUPERVISOR' && u.status === 'ACTIVE' && u.id !== exceptId).forEach((u) => notify(u.id, title, message, link));
@@ -135,12 +275,15 @@ const NO_MATCH = "We could not match this work email and staff number to the Dep
 const isWorkEmail = (e) => !db.emailDomains || db.emailDomains.split(',').some((d) => e.toLowerCase().endsWith('@' + d.trim().toLowerCase()));
 const recordFor = (email) => db.directory.find((r) => r.workEmail.toLowerCase() === String(email).toLowerCase());
 const mayLogIn = (u) => u.role === 'ADMIN' || !!(recordFor(u.email) && recordFor(u.email).active);
-function limit() {
+// Per-IP limiter. 'reg' = registration/verification (10 per 15 min). 'login' = FAILED logins (30 per 15 min,
+// higher because a whole office can share one public IP) - stops password guessing across many accounts.
+function limit(bucket = 'reg', max = 10, record = true) {
   const now = Date.now();
   Object.keys(db.attempts).forEach((k) => { db.attempts[k] = db.attempts[k].filter((t) => now - t < 15 * 60000); if (!db.attempts[k].length) delete db.attempts[k]; });
-  const mine = db.attempts[req.ip] = db.attempts[req.ip] || [];
-  if (mine.length >= 10) throw new E(429, 'Too many attempts from this computer. Please wait 15 minutes and try again.');
-  mine.push(now);
+  const key = bucket === 'reg' ? req.ip : bucket + ':' + req.ip;
+  const mine = db.attempts[key] = db.attempts[key] || [];
+  if (mine.length >= max) throw new E(429, 'Too many attempts from this computer. Please wait 15 minutes and try again.');
+  if (record) mine.push(now);
 }
 function verifyEmployee(email, staff) {
   const e = String(email || '').trim().toLowerCase();
@@ -278,7 +421,7 @@ async function ticketAction(t, u, action, b, form) {
       }
       if (b.status === 'CLOSED' || b.status === 'CANCELLED') t.closedAt = iso();
       if (old === 'RESOLVED' && b.status === 'IN_PROGRESS') s.resolvedAt = null;
-      if (b.status === 'IN_PROGRESS' && !s.assignee) { s.assignee = ref(u); hist(t, u, 'Assigned', 'Taken by ' + u.fullName); }
+      if (b.status === 'IN_PROGRESS' && !s.assignee) { s.assignee = ref(u); s.assignedHow = 'SELF'; s.assignedBy = ref(u); s.assignedAt = iso(); hist(t, u, 'Assigned', 'Taken by ' + u.fullName); }
       if (!s.firstResponseAt) s.firstResponseAt = iso();
       s.status = b.status;
       hist(t, u, 'Status changed', nice(old) + ' → ' + nice(b.status) + (b.note ? '. Note: ' + b.note : ''));
@@ -296,6 +439,7 @@ async function ticketAction(t, u, action, b, form) {
       if (s.assignee && !b.reason) bad('Give a reason for reassigning the ticket.');
       const prev = s.assignee;
       s.assignee = ref(tech);
+      s.assignedHow = self ? 'SELF' : u.role === 'ADMIN' ? 'ADMIN' : 'SUPERVISOR'; s.assignedBy = ref(u); s.assignedAt = iso();
       if (prev) { hist(t, u, 'Reassigned', prev.name + ' → ' + tech.fullName); hist(t, u, 'Reassignment reason', b.reason, true); }
       else hist(t, u, 'Assigned', self ? 'Taken by ' + tech.fullName : 'Assigned to ' + tech.fullName);
       if (!self) notify(tech.id, 'Ticket assigned to you: ' + s.number, s.title, link(t));
@@ -305,7 +449,8 @@ async function ticketAction(t, u, action, b, form) {
     }
     case 'comments': {
       if (!p.canComment) bad('This ticket is closed. Reopen it to add a comment.');
-      if (!b.body || !b.body.trim()) bad('Write a message.');
+      if (typeof b.body !== 'string' || !b.body.trim()) bad('Write a message.');
+      if (b.body.length > 5000) bad('Keep the message under 5000 characters.');
       const internal = !!b.internal && p.canInternal;
       t.comments.push({ id: id(), author: ref(u), body: b.body.trim(), internal, createdAt: iso() });
       if (isIT(u) && !internal && !s.firstResponseAt) s.firstResponseAt = iso();
@@ -317,7 +462,7 @@ async function ticketAction(t, u, action, b, form) {
     }
     case 'time':
       if (!p.canLogTime) throw new E(403, 'Only the assigned technician or a supervisor can log time.');
-      if (!(b.minutes >= 1)) bad('Enter the minutes spent.');
+      if (!Number.isInteger(+b.minutes) || +b.minutes < 1 || +b.minutes > 1440) bad('Enter the minutes spent (1 to 1440).');
       t.timeLogs.push({ id: id(), user: u.fullName, minutes: +b.minutes, note: b.note || null, createdAt: iso() });
       break;
     case 'cancel':
@@ -337,6 +482,7 @@ async function ticketAction(t, u, action, b, form) {
       audit('TICKET_REOPENED', s.number); bump(t); break;
     case 'rate':
       if (!p.canRate) bad('You can rate a ticket once, after it is resolved.');
+      if (!Number.isInteger(b.rating) || b.rating < 1 || b.rating > 5) bad('Choose 1 to 5 stars.');
       s.rating = b.rating; t.ratingComment = b.comment || null; hist(t, u, 'Rated', b.rating + ' out of 5 stars');
       if (s.assignee) notify(s.assignee.id, `You received a ${b.rating}-star rating`, s.number, link(t));
       bump(t); break;
@@ -377,12 +523,13 @@ async function ticketAction(t, u, action, b, form) {
 }
 
 function createTicket(u, b) {
-  if (!b.title || b.title.trim().length < 5) bad('Title must be 5 to 150 characters.');
-  if (!b.description || b.description.trim().length < 10) bad('Description must be 10 to 5000 characters.');
+  if (typeof b.title !== 'string' || b.title.trim().length < 5 || b.title.trim().length > 150) bad('Title must be 5 to 150 characters.');
+  if (typeof b.description !== 'string' || b.description.trim().length < 10 || b.description.trim().length > 5000) bad('Description must be 10 to 5000 characters.');
+  if (PRIORITIES.indexOf(b.priority) < 0) bad('Choose a priority.');
   const cat = db.meta.categories.find((c) => c.id === b.categoryId);
   if (!cat) bad('Choose a valid category.');
   let req = u;
-  if (b.requesterId && b.requesterId !== u.id) { if (!isIT(u)) throw new E(403, 'Only IT staff can log a ticket on behalf of someone else.'); req = user(b.requesterId); }
+  if (b.requesterId && b.requesterId !== u.id) { if (!isIT(u)) throw new E(403, 'Only IT staff can log a ticket on behalf of someone else.'); req = user(b.requesterId); if (!req || req.status !== 'ACTIVE') bad('Choose an active employee.'); }
   const pol = db.meta.sla.find((x) => x.priority === b.priority) || { responseMinutes: 240, resolveMinutes: 1080 };
   const now = new Date(), tid = db.nextTicket++;
   const asset = b.assetId ? db.assets.find((a) => a.id === b.assetId) : null;
@@ -400,7 +547,7 @@ function createTicket(u, b) {
   hist(t, u, 'Created', (u.id === req.id ? 'Ticket submitted' : `Logged by ${u.fullName} on behalf of ${req.fullName}`) + ` (${nice(b.priority)} priority)`);
   const tech = leastBusyTech();
   if (tech) {
-    t.summary.assignee = ref(tech);
+    t.summary.assignee = ref(tech); t.summary.assignedHow = 'AUTO'; t.summary.assignedBy = null; t.summary.assignedAt = iso();
     t.history.push({ id: id(), actor: 'System', action: 'Assigned', detail: `Automatically assigned to ${tech.fullName} (lowest workload)`, internal: false, createdAt: iso() });
     notify(tech.id, 'New ticket assigned: ' + t.summary.number, t.summary.title, link(t));
   }
@@ -493,7 +640,7 @@ function report(fromStr, toStr) {
     trend: trend(from, to),
     rootCauses: countBy(resolved.filter((s) => find(s.id).rootCause), (s) => find(s.id).rootCause),
     recurring: {
-      assets: rec((s) => { const t = find(s.id); return t.asset ? t.asset.assetTag + ' — ' + (t.asset.makeModel || t.asset.type) : null; }).filter((x) => x.label !== 'null'),
+      assets: rec((s) => { const t = find(s.id); return t.asset ? t.asset.assetTag + ' · ' + (t.asset.makeModel || t.asset.type) : null; }).filter((x) => x.label !== 'null'),
       locations: rec((s) => (s.location ? s.location + ' · ' + s.category : null)).filter((x) => x.label !== 'null'),
       users: rec((s) => s.requester.name + ' · ' + s.category),
     },
@@ -602,9 +749,14 @@ const SA = (() => {
     const words = tokens(title + ' ' + title + ' ' + description);
     const out = { ready: words.length >= 2 }; if (!out.ready) return out;
     const cat = m.cat.predict(words); const cats = db.meta.categories.filter((c) => c.active !== false);
-    const list = cat.map((s) => { const c = cats.find((x) => x.name.toLowerCase() === s.label.toLowerCase()); return c ? { id: c.id, name: c.name, confidence: pct(s.p) } : null; }).filter(Boolean).slice(0, 3);
+    const renames = db.meta.categoryRenames || {};
+    const byLabel = (l) => cats.find((x) => x.name.toLowerCase() === l.toLowerCase()) || cats.find((x) => x.id === renames[l.toLowerCase()]);
+    const merged = {};
+    cat.forEach((s) => { const c = byLabel(s.label); if (c) merged[c.id] = merged[c.id] ? Object.assign(merged[c.id], { p: merged[c.id].p + s.p }) : { c, p: s.p, label: s.label }; });
+    const ranked = Object.values(merged).sort((a, b) => b.p - a.p);
+    const list = ranked.map((x) => ({ id: x.c.id, name: x.c.name, confidence: pct(x.p) })).slice(0, 3);
     if (list.length) { out.category = list[0]; out.alternatives = list.slice(1); const shown = display(title + ' ' + description);
-      out.because = m.cat.explain(words, cat[0].label, 4).map((w) => shown[w] || w); }
+      out.because = m.cat.explain(words, ranked[0].label, 4).map((w) => shown[w] || w); }
     const pri = m.pri.predict(words); let p = pri[0].label, conf = pri[0].p, reason = null;
     const urgent = [...new Set(words.filter((w) => URGENT.has(w)))], wide = words.filter((w) => WIDE.has(w)).length >= 2;
     if (urgent.length && RANK[p] < 2) { p = 'HIGH'; conf = Math.max(conf, 0.7); reason = 'urgent words: ' + urgent.join(', '); }
@@ -685,6 +837,24 @@ const SA = (() => {
   return { analyse, insight, outages, info };
 })();
 
+// Tickets, articles, users and employee records keep a copy of the category / department NAME,
+// so a rename must be copied to them or old tickets vanish from filters and reports.
+function renamed(isCat, item, oldName) {
+  if (isCat) {
+    db.tickets.forEach((t) => { if (t.summary.category === oldName) { t.summary.category = item.name; t.summary.categoryIcon = item.icon; } });
+    db.kb.forEach((a) => { if (a.categoryId === item.id) a.category = item.name; });
+    // Smart Assist's starter examples use the original names - remember the old name so it still maps here.
+    if (oldName && oldName !== item.name) (db.meta.categoryRenames = db.meta.categoryRenames || {})[oldName.toLowerCase()] = item.id;
+    return;
+  }
+  db.users.forEach((x) => { if (x.departmentId === item.id) x.department = item.name; });
+  db.directory.forEach((r) => { if (r.departmentId === item.id) r.department = item.name; });
+  db.tickets.forEach((t) => {
+    if (t.summary.department === oldName) t.summary.department = item.name;
+    if (t.requesterInfo && t.requesterInfo.department === oldName) t.requesterInfo.department = item.name;
+  });
+}
+
 // ------------------------------------------------------------ router
 async function handle(method, path, q, body, form) {
   const u = me();
@@ -702,21 +872,29 @@ async function handle(method, path, q, body, form) {
   if (path === '/api/public/announcements') return ok(db.announcements.filter((a) => a.active && a.severity === 'OUTAGE' && (!a.expiresAt || new Date(a.expiresAt) > new Date())));
   if (path === '/actuator/health') return ok({ status: 'UP', components: { db: { status: 'UP', details: { database: 'Netlify Database' } } } });
   if (path === '/api/auth/login' && method === 'POST') {
+    limit('login', 30, false);
+    firstAdminLogin(body);
     const x = db.users.find((y) => y.email.toLowerCase() === String(body.email || '').trim().toLowerCase());
-    if (!x) { audit('LOGIN_FAILED', 'Unknown email', body.email); return fail(401, 'Incorrect email or password.'); }
-    if (x.lockedUntil && new Date(x.lockedUntil) > new Date()) return fail(401, 'Too many failed attempts. Your account is locked for 15 minutes. Ask IT to unlock it.');
+    const dev = body.device;
+    if (!x) { limit('login', 30); audit('LOGIN_FAILED', 'Unknown email', body.email); recordSignin(null, body.email, false, 'Unknown email', dev); return fail(401, 'Incorrect email or password.', { code: 'BAD_CREDENTIALS' }); }
+    if (x.lockedUntil && new Date(x.lockedUntil) > new Date()) { recordSignin(x, x.email, false, 'Account locked', dev); return fail(401, 'Too many failed attempts. Your account is locked for 15 minutes. Ask IT to unlock it.', { code: 'LOCKED' }); }
     if (!checkPassword(x, body.password)) {
+      limit('login', 30);
       x.failedAttempts = (x.failedAttempts || 0) + 1;
-      if (x.failedAttempts >= 5) { x.lockedUntil = iso(new Date(Date.now() + 15 * 60000)); x.failedAttempts = 0; audit('ACCOUNT_LOCKED', '5 failed login attempts', x.email); return fail(401, 'Too many failed attempts. Your account is locked for 15 minutes.'); }
+      recordSignin(x, x.email, false, 'Wrong password', dev);
+      if (x.failedAttempts >= 5) { x.lockedUntil = iso(new Date(Date.now() + 15 * 60000)); x.failedAttempts = 0; audit('ACCOUNT_LOCKED', '5 failed login attempts', x.email); return fail(401, 'Too many failed attempts. Your account is locked for 15 minutes.', { code: 'LOCKED' }); }
       audit('LOGIN_FAILED', 'Wrong password (attempt ' + x.failedAttempts + ')', x.email);
       const left = 5 - x.failedAttempts;
-      return fail(401, 'Incorrect email or password.' + (left <= 2 ? ` ${left} attempt(s) left before your account is locked.` : ''));
+      return fail(401, 'Incorrect email or password.' + (left <= 2 ? ` ${left} attempt(s) left before your account is locked.` : ''), { code: 'BAD_CREDENTIALS', attemptsLeft: left });
     }
-    if (!mayLogIn(x)) { audit('LOGIN_BLOCKED', 'Not an active employee in the employee records', x.email); return fail(401, "You are not listed as an active employee in the Department's records, so you cannot log in. Contact HR or the IT office."); }
-    if (x.status === 'PENDING') return fail(401, 'Your account is waiting for supervisor approval.');
-    if (x.status === 'REJECTED') return fail(401, 'Your registration was not approved. Contact the IT office.');
-    if (x.status === 'DEACTIVATED') return fail(401, 'Your account has been deactivated. Contact the IT office.');
+    const blocked = !mayLogIn(x) ? 'Not on employee records' : x.status !== 'ACTIVE' ? 'Account ' + nice(x.status).toLowerCase() : null;
+    if (blocked) recordSignin(x, x.email, false, blocked, dev);
+    if (!mayLogIn(x)) { audit('LOGIN_BLOCKED', 'Not an active employee in the employee records', x.email); return fail(401, "You are not listed as an active employee in the Department's records, so you cannot log in. Contact HR or the IT office.", { code: 'NOT_EMPLOYEE' }); }
+    if (x.status === 'PENDING') return fail(401, 'Your account is waiting for the System Administrator to approve it.', { code: 'PENDING' });
+    if (x.status === 'REJECTED') return fail(401, 'Your registration was not approved. Contact the IT office.', { code: 'REJECTED' });
+    if (x.status === 'DEACTIVATED') return fail(401, 'Your account has been deactivated. Contact the IT office.', { code: 'DEACTIVATED' });
     x.failedAttempts = 0; x.lastLoginAt = iso(); startSession(x.id);
+    recordSignin(x, x.email, true, null, dev);
     audit('LOGIN', 'Successful login', x.email);
     return ok(meDto(x));
   }
@@ -724,19 +902,31 @@ async function handle(method, path, q, body, form) {
     limit();
     const rec = verifyEmployee(body.email, body.staffNumber);
     passwordPolicy(body.password, rec.workEmail);
-    const nu = { id: id(), fullName: rec.fullName, staffNumber: rec.staffNumber, email: rec.workEmail, phone: body.phone || rec.phone || null,
+    const wants = ['EMPLOYEE', 'TECHNICIAN', 'SUPERVISOR'].indexOf(body.requestedRole) >= 0 ? body.requestedRole : 'EMPLOYEE';
+    const nu = { requestedRole: wants, deviceId: null, id: id(), fullName: rec.fullName, staffNumber: rec.staffNumber, email: rec.workEmail, phone: body.phone || rec.phone || null,
       departmentId: rec.departmentId, department: rec.department, location: body.location || rec.location || null, role: 'EMPLOYEE', status: 'PENDING',
       failedAttempts: 0, lastLoginAt: null, createdAt: iso(), mustChangePassword: false, emailNotifications: true, password: hashPassword(body.password) };
     db.users.push(nu);
-    audit('REGISTERED', `${nu.fullName} (${nu.staffNumber}) - verified against employee records`, nu.email);
-    const regMsg = `${nu.fullName} (${nu.department}) registered - verified against employee records - and needs approval.`;
-    notifyManagers('New registration waiting for approval', regMsg, '#/users?status=PENDING');
+    audit('REGISTERED', `${nu.fullName} (${nu.staffNumber}) asked for ${nice(wants)} access - verified against employee records`, nu.email);
+    const regMsg = `${nu.fullName} (${nu.department}) registered as ${nice(wants)} - verified against employee records - and needs your review.`;
     db.users.filter((x) => x.role === 'ADMIN' && x.status === 'ACTIVE').forEach((x) => notify(x.id, 'New registration waiting for approval', regMsg, '#/users?status=PENDING'));
-    return json(201, { message: 'Your details matched the employee records. A supervisor will approve your account - you will be notified when it is ready.' });
+    return json(201, { message: 'Your details matched the employee records. The System Administrator will review your account - you will be able to log in once it is approved.' });
   }
-  if (path === '/api/auth/forgot') return ok({ message: 'If an active account exists for that email, a reset link has been sent. It expires in 30 minutes. If no email arrives, ask a supervisor to set a temporary password under Users.' });
-  if (path === '/api/auth/reset') bad('This reset link is invalid or has expired. Ask a supervisor to set a temporary password for you.');
-  if (path === '/api/auth/logout') { if (u) audit('LOGOUT', 'User logged out'); endSession(); return none(); }
+  if (path === '/api/auth/forgot' && method === 'POST') {
+    // No email service is connected, so instead of a reset link the supervisors get an in-app request.
+    limit();
+    const x = db.users.find((y) => y.email.toLowerCase() === String((body || {}).email || '').trim().toLowerCase());
+    if (x && x.status === 'ACTIVE') {
+      const msg = `${x.fullName} (${x.email}) asked for a password reset. Reset it under Users.`;
+      // Only the System Administrator can reset passwords.
+      db.users.filter((y) => y.role === 'ADMIN' && y.status === 'ACTIVE' && y.id !== x.id)
+        .forEach((y) => notify(y.id, 'Password reset requested', msg, '#/users?q=' + encodeURIComponent(x.email)));
+      audit('PASSWORD_RESET_REQUESTED', 'System Administrator notified', x.email);
+    }
+    return ok({ message: 'If an active account exists for that email, the System Administrator has been asked to reset your password. You will log in with a default password and choose a new one straight away.' });
+  }
+  if (path === '/api/auth/reset') bad('This reset link is invalid or has expired. Ask the System Administrator to reset your password.');
+  if (path === '/api/auth/logout') { if (u) { audit('LOGOUT', 'User logged out'); recordSignin(u, u.email, true, 'Logged out', body && body.device); } endSession(); return none(); }
 
   // ---- logged in
   if (u && (u.status !== 'ACTIVE' || !mayLogIn(u))) { endSession(); return fail(401, 'Please log in to continue.'); }
@@ -759,7 +949,7 @@ async function handle(method, path, q, body, form) {
     if (!checkPassword(u, body.currentPassword)) bad('Your current password is incorrect.');
     if (checkPassword(u, body.newPassword)) bad('The new password must be different from the current one.');
     passwordPolicy(body.newPassword, u.email);
-    u.password = hashPassword(body.newPassword); u.mustChangePassword = false; audit('PASSWORD_CHANGED');
+    u.password = hashPassword(body.newPassword); u.mustChangePassword = false; u.ownPasswordSet = true; audit('PASSWORD_CHANGED');
     return ok({ message: 'Password changed.' });
   }
   if (path === '/api/auth/profile') { u.phone = body.phone || null; u.location = body.location || null; u.emailNotifications = !!body.emailNotifications; audit('PROFILE_UPDATED'); return ok(meDto(u)); }
@@ -781,6 +971,7 @@ async function handle(method, path, q, body, form) {
   }
   if (path === '/api/dashboard') return ok(dashboard(u));
   if (path === '/api/workload') return mgr ? ok(workload()) : deny();
+  if (path === '/api/oversight') return mgr ? ok(oversight(q.get('days'))) : deny();
   if (path === '/api/reports/summary') return mgr ? ok(report(q.get('from'), q.get('to'))) : deny();
 
   // notifications
@@ -791,13 +982,17 @@ async function handle(method, path, q, body, form) {
   // announcements
   if (path === '/api/announcements/active') return ok(db.announcements.filter((a) => a.active && (!a.expiresAt || new Date(a.expiresAt) > new Date())));
   if (path.indexOf('/api/announcements') === 0) {
-    if (!mgr) return deny();
+    if (!admin) return deny();
     if (method === 'GET') return ok(db.announcements);
     if (!body || !body.message) { if (method !== 'DELETE') bad('Write the announcement.'); }
+    if (method !== 'DELETE') {
+      if (String(body.message).length > 500) bad('Keep the announcement under 500 characters.');
+      if (SEVERITIES.indexOf(body.severity) < 0) bad('Choose the announcement type.');
+    }
     if (method === 'POST') { const a = { id: id(), message: body.message, severity: body.severity, active: !!body.active, expiresAt: body.expiresAt, createdBy: u.fullName, createdAt: iso() }; db.announcements.unshift(a); audit('ANNOUNCEMENT_POSTED', a.severity + ': ' + a.message); return ok(a); }
     m = path.match(/(\d+)$/); const a = m && db.announcements.find((x) => x.id === +m[1]);
     if (!a) throw new E(404, 'Announcement was not found.');
-    if (method === 'PUT') { Object.assign(a, { message: body.message, severity: body.severity, active: !!body.active, expiresAt: body.expiresAt }); return ok(a); }
+    if (method === 'PUT') { Object.assign(a, { message: body.message, severity: body.severity, active: !!body.active, expiresAt: body.expiresAt }); audit('ANNOUNCEMENT_UPDATED', a.severity + ': ' + a.message); return ok(a); }
     if (method === 'DELETE') { db.announcements = db.announcements.filter((x) => x !== a); audit('ANNOUNCEMENT_DELETED', a.message); return none(); }
   }
 
@@ -814,13 +1009,32 @@ async function handle(method, path, q, body, form) {
 
   // audit
   if (path === '/api/audit') {
-    if (!mgr) return deny();
+    if (!admin) return deny();
     const t = (q.get('q') || '').toLowerCase(), page = +(q.get('page') || 0);
     const L = db.audit.filter((a) => !t || [a.actor, a.action, a.details, a.ipAddress].some((v) => v && v.toLowerCase().indexOf(t) >= 0));
     return ok({ items: L.slice(page * 30, page * 30 + 30), page, size: 30, total: L.length, totalPages: Math.ceil(L.length / 30) });
   }
 
-  // knowledge base
+  // knowledge base pictures (uploaded by IT staff in the article editor)
+  if (path === '/api/kb/images' && method === 'POST') {
+    if (!it) return deny();
+    const file = form && form.get('file');
+    if (!file || !file.size) bad('Choose a picture.');
+    if (file.size > 450 * 1024) bad('The picture is too big. Use one smaller than 450 KB.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const type = bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : bytes[0] === 0xFF && bytes[1] === 0xD8 ? 'image/jpeg' : null;
+    if (!type) bad('Use a PNG or JPG picture.');
+    const imgs = db.kbImages = db.kbImages || {};
+    const key = id();
+    imgs[key] = { type, data: Buffer.from(bytes).toString('base64'), by: u.fullName, at: iso() };
+    audit('KB_PICTURE_ADDED', Math.round(bytes.length / 1024) + ' KB');
+    return ok({ id: key, ref: 'img:' + key });
+  }
+  if ((m = path.match(/^\/api\/kb\/images\/(\d+)$/))) {
+    const x = (db.kbImages || {})[m[1]];
+    if (!x) throw new E(404, 'Picture was not found.');
+    return ok({ src: 'data:' + x.type + ';base64,' + x.data });
+  }
   if (path === '/api/kb/suggest') {
     const words = String(q.get('q') || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && ['the', 'and', 'not', 'for', 'with', 'working', 'problem', 'when', 'from', 'this', 'that'].indexOf(w) < 0);
     return ok(db.kb.filter((a) => a.published).map((a) => {
@@ -835,7 +1049,7 @@ async function handle(method, path, q, body, form) {
       return ok(db.kb.filter((a) => (it || a.published) && (!cid || String(a.categoryId) === cid) && (!t || [a.title, a.tags, a.summary, a.body].some((v) => v && v.toLowerCase().indexOf(t) >= 0))).sort((a, b) => b.views - a.views));
     }
     if (!it) return deny();
-    const cat = db.meta.categories.find((c) => c.id === body.categoryId);
+    const cat = db.meta.categories.find((c) => c.id === +body.categoryId);
     const a = { id: id(), title: body.title, categoryId: body.categoryId, category: cat ? cat.name : null, summary: body.summary, body: body.body, tags: body.tags,
       author: u.fullName, published: !!body.published, views: 0, helpfulVotes: 0, createdAt: iso(), updatedAt: iso() };
     if (!a.title || !a.body) bad('Title and article text are required.');
@@ -844,10 +1058,21 @@ async function handle(method, path, q, body, form) {
   if ((m = path.match(/^\/api\/kb\/(\d+)(\/helpful)?$/))) {
     const a = db.kb.find((x) => x.id === +m[1]);
     if (!a || (!a.published && !it)) throw new E(404, 'Article was not found.');
-    if (m[2]) { a.helpfulVotes++; return ok(a); }
+    if (m[2]) {
+      // One "helpful" vote per person per article.
+      const votes = (db.kbVotes = db.kbVotes || {})[a.id] = db.kbVotes[a.id] || [];
+      if (votes.indexOf(u.id) < 0) { votes.push(u.id); a.helpfulVotes++; }
+      return ok(a);
+    }
     if (method === 'GET') { a.views++; return ok(a); }
-    if (method === 'PUT') { if (!it) return deny(); const cat = db.meta.categories.find((c) => c.id === body.categoryId); Object.assign(a, body, { category: cat ? cat.name : null, updatedAt: iso() }); return ok(a); }
-    if (method === 'DELETE') { if (!mgr) return deny(); db.kb = db.kb.filter((x) => x !== a); return none(); }
+    if (method === 'PUT') {
+      if (!it) return deny();
+      if (!body.title || !body.body) bad('Title and article text are required.');
+      const cat = db.meta.categories.find((c) => c.id === +body.categoryId);
+      Object.assign(a, pick(body, ['title', 'summary', 'body', 'tags']), { categoryId: cat ? cat.id : null, category: cat ? cat.name : null, published: !!body.published, updatedAt: iso(), editedBy: u.fullName });
+      audit('KB_UPDATED', a.title); return ok(a);
+    }
+    if (method === 'DELETE') { if (!mgr) return deny(); db.kb = db.kb.filter((x) => x !== a); if (db.kbVotes) delete db.kbVotes[a.id]; audit('KB_DELETED', a.title); return none(); }
   }
 
   // assets
@@ -881,7 +1106,7 @@ async function handle(method, path, q, body, form) {
 
   // employee records
   if (path.indexOf('/api/directory') === 0) {
-    if (!mgr) return deny();
+    if (!admin) return deny();
     if (path === '/api/directory' && method === 'GET') {
       const st = q.get('status') || 'active', t = (q.get('q') || '').toLowerCase();
       const L = db.directory.map(recDto).filter((r) => (st === 'all' || (st === 'inactive' ? !r.active : r.active)) && (st !== 'unregistered' || !r.accountStatus)
@@ -905,11 +1130,11 @@ async function handle(method, path, q, body, form) {
     if (path === '/api/directory/import') {
       const file = form && form.get('file');
       if (!file || !file.size) bad('Choose a CSV file.');
-      const lines = (await file.text()).split(/\r?\n/);
+      const lines = (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/);
       let added = 0, updated = 0; const errors = [];
       lines.forEach((line, k) => {
         if (!line.trim() || (k === 0 && /email/i.test(line))) return;
-        const c = line.split(',');
+        const c = csvRow(line);
         try {
           if (c.length < 3) bad('needs staff number, full name and work email');
           const staff = c[0].trim().toUpperCase();
@@ -947,10 +1172,13 @@ async function handle(method, path, q, body, form) {
 
   // users
   if (path.indexOf('/api/users') === 0) {
-    if (!mgr) return deny();
+    if (!admin) return deny();
     const applyUser = (x) => {
       const dep = db.meta.departments.find((d) => d.id === body.departmentId);
+      if (body.role && ROLES.indexOf(body.role) < 0) bad('Choose a valid role.');
       if (body.role === 'ADMIN' && !admin) throw new E(403, 'Only a System Administrator can give the Admin role.');
+      const newEmail = String(body.email || '').trim().toLowerCase();
+      if (db.users.some((o) => o !== x && o.email.toLowerCase() === newEmail)) throw new E(409, 'A user with this email already exists.');
       Object.assign(x, { fullName: body.fullName, staffNumber: String(body.staffNumber || '').toUpperCase(), email: String(body.email || '').toLowerCase(), phone: body.phone || null,
         departmentId: body.departmentId || null, department: dep ? dep.name : null, location: body.location || null, role: body.role || x.role });
       if (!x.fullName || !x.staffNumber || !x.email) bad('Name, staff number and email are required.');
@@ -973,13 +1201,14 @@ async function handle(method, path, q, body, form) {
       passwordPolicy(temp, null);
       const tempHash = hashPassword(temp);
       let created = 0; const errors = [];
-      (await file.text()).split(/\r?\n/).forEach((line, k) => {
+      (await file.text()).replace(/^\uFEFF/, '').split(/\r?\n/).forEach((line, k) => {
         if (!line.trim() || (k === 0 && /email/i.test(line))) return;
-        const c = line.split(',');
+        const c = csvRow(line);
         try {
           const email = (c[2] || '').trim().toLowerCase();
           const role = (c[6] || 'EMPLOYEE').trim().toUpperCase() || 'EMPLOYEE';
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad('invalid email');
+          if (ROLES.indexOf(role) < 0) bad('role must be EMPLOYEE, TECHNICIAN, SUPERVISOR or ADMIN');
           if (db.users.some((x) => x.email === email)) bad('user already exists');
           if (role === 'ADMIN' && !admin) bad('Only a System Administrator can give the Admin role.');
           const rec = recordFor(email);
@@ -1001,9 +1230,26 @@ async function handle(method, path, q, body, form) {
     if (x.role === 'ADMIN' && !admin) throw new E(403, 'Only a System Administrator can change an Admin account.');
     const act = m[2];
     if (!act && method === 'PUT') { if (x.id === u.id && body.role && body.role !== x.role) bad('You cannot change your own role.'); applyUser(x); audit('USER_UPDATED', x.email); return ok(userDto(x)); }
-    if (act === 'reset-password') { passwordPolicy(body.password, x.email); x.password = hashPassword(body.password); x.mustChangePassword = true; x.lockedUntil = null; audit('USER_PASSWORD_RESET', x.email); return ok({ message: 'Temporary password set.' }); }
+    if (act === 'reset-password') {
+      if (body.useDefault) {
+        if (!db.settings || !db.settings.defaultPasswordHash) bad('No default reset password has been set yet. Set it under Settings → Passwords, or type a temporary password.');
+        x.password = db.settings.defaultPasswordHash;
+      } else { passwordPolicy(body.password, x.email); x.password = hashPassword(body.password); }
+      x.mustChangePassword = true; x.lockedUntil = null; x.failedAttempts = 0;
+      notify(x.id, 'Your password was reset', 'Log in with the default password you were given, then choose your own password.', '#/profile?force=1');
+      audit('USER_PASSWORD_RESET', x.email + (body.useDefault ? ' (default password)' : ' (temporary password)'));
+      return ok({ message: 'Password reset. ' + x.fullName + ' must log in with ' + x.email + ' and the ' + (body.useDefault ? 'default' : 'temporary') + ' password, then choose a new one.' });
+    }
     if (x.id === u.id) bad('You cannot change the status of your own account.');
-    if (act === 'approve') { if (x.status !== 'PENDING') bad('Only pending registrations can be approved.'); if (!mayLogIn(x)) bad('This person is no longer an active employee in Employee records.'); x.status = 'ACTIVE'; notify(x.id, 'Your account has been approved', 'Welcome to the IT Helpdesk.', '#/dashboard'); }
+    if (act === 'approve') {
+      if (x.status !== 'PENDING') bad('Only pending registrations can be approved.');
+      if (!mayLogIn(x)) bad('This person is no longer an active employee in Employee records.');
+      const grant = body && ['EMPLOYEE', 'TECHNICIAN', 'SUPERVISOR'].indexOf(body.role) >= 0 ? body.role : (x.requestedRole || 'EMPLOYEE');
+      x.role = grant; x.status = 'ACTIVE'; x.approvedBy = u.fullName; x.approvedAt = iso();
+      notify(x.id, 'Your account has been approved', `Welcome to the IT Helpdesk. You have ${nice(grant)} access.`, '#/dashboard');
+      audit('USER_APPROVE', `${x.email} as ${nice(grant)}${x.requestedRole && x.requestedRole !== grant ? ' (asked for ' + nice(x.requestedRole) + ')' : ''}`);
+      return ok(userDto(x));
+    }
     else if (act === 'reject') x.status = 'REJECTED';
     else if (act === 'deactivate') x.status = 'DEACTIVATED';
     else if (act === 'activate') { if (!mayLogIn(x)) bad('This person is not an active employee in Employee records. Reactivate their employee record first.'); x.status = 'ACTIVE'; }
@@ -1030,16 +1276,61 @@ async function handle(method, path, q, body, form) {
       audit('LOGO_CHANGED', 'Uploaded ' + type + ', ' + Math.round(bytes.length / 1024) + ' KB');
       return ok({ ok: true });
     }
+    if (path === '/api/admin/default-password') {
+      db.settings = db.settings || {};
+      if (method === 'GET') return ok({ isSet: !!db.settings.defaultPasswordHash, changedAt: db.settings.defaultPasswordChangedAt || null, changedBy: db.settings.defaultPasswordChangedBy || null });
+      passwordPolicy(body.password, null);
+      db.settings.defaultPasswordHash = hashPassword(body.password);
+      db.settings.defaultPasswordChangedAt = iso(); db.settings.defaultPasswordChangedBy = u.fullName;
+      audit('DEFAULT_PASSWORD_CHANGED', 'Default reset password changed');
+      return ok({ isSet: true, changedAt: db.settings.defaultPasswordChangedAt, changedBy: u.fullName });
+    }
+    if (path === '/api/admin/signins') {
+      const t = (q.get('q') || '').toLowerCase(), res = q.get('result') || '', dev = q.get('device') || '', page = +(q.get('page') || 0);
+      const L = (db.signins || []).filter((x) => (!res || (res === 'ok' ? x.success : !x.success)) && (!dev || x.deviceId === dev)
+        && (!t || [x.email, x.name, x.ip, x.os, x.browser, (db.devices || {})[x.deviceId] && db.devices[x.deviceId].name].some((v) => v && String(v).toLowerCase().indexOf(t) >= 0)));
+      return ok({ items: L.slice(page * 40, page * 40 + 40).map(signinDto), page, size: 40, total: L.length, totalPages: Math.ceil(L.length / 40) });
+    }
+    if (path === '/api/admin/devices' && method === 'GET') {
+      const D = db.devices || {};
+      return ok(Object.keys(D).map((k) => Object.assign({ id: k }, D[k], {
+        users: [...new Set((db.signins || []).filter((x) => x.deviceId === k && x.success).map((x) => x.name))].slice(0, 6) }))
+        .sort((a, b) => String(b.lastSeen).localeCompare(String(a.lastSeen))));
+    }
+    if ((m = path.match(/^\/api\/admin\/devices\/([a-z0-9-]{8,64})$/)) && method === 'PUT') {
+      const d = (db.devices || {})[m[1]];
+      if (!d) throw new E(404, 'Device was not found.');
+      const nm = String(body.name || '').trim().slice(0, 80), tag = String(body.assetTag || '').trim().slice(0, 40);
+      d.name = nm || null; d.assetTag = tag || null;
+      audit('DEVICE_NAMED', `${m[1].slice(0, 8)} → ${nm || '(no name)'}${tag ? ' [' + tag + ']' : ''}`);
+      return ok(Object.assign({ id: m[1] }, d));
+    }
     if (path === '/api/admin/sla') {
       if (body.resolveMinutes < body.responseMinutes) bad('Resolve time must be longer than response time.');
       const s = db.meta.sla.find((x) => x.priority === body.priority); s.responseMinutes = body.responseMinutes; s.resolveMinutes = body.resolveMinutes;
       audit('SLA_CHANGED', `${body.priority}: respond ${body.responseMinutes} min, resolve ${body.resolveMinutes} min`); return ok(s);
     }
-    const list = path.indexOf('categories') > 0 ? db.meta.categories : db.meta.departments;
+    const isCat = path.indexOf('/api/admin/categories') === 0;
+    if (!isCat && path.indexOf('/api/admin/departments') !== 0) return fail(404, 'Not found.');
+    const list = isCat ? db.meta.categories : db.meta.departments;
+    const fields = isCat ? ['name', 'description', 'icon'] : ['name'];
     m = path.match(/(\d+)$/);
-    if (!body.name) bad('Name is required.');
-    if (m) { const it2 = list.find((x) => x.id === +m[1]); Object.assign(it2, body); return ok(it2); }
-    const n = Object.assign({ id: id() }, body); list.push(n); return ok(n);
+    const name = String(body.name || '').trim();
+    if (!name) bad('Name is required.');
+    if (name.length > 100) bad('Keep the name under 100 characters.');
+    const clean = Object.assign(pick(body, fields), { name, active: !!body.active });
+    if (list.some((x) => x.name.toLowerCase() === name.toLowerCase() && (!m || x.id !== +m[1]))) throw new E(409, `"${name}" already exists.`);
+    if (m) {
+      const it2 = list.find((x) => x.id === +m[1]);
+      if (!it2) throw new E(404, (isCat ? 'Category' : 'Department') + ' was not found.');
+      const oldName = it2.name;
+      Object.assign(it2, clean);
+      if (oldName !== it2.name || isCat) renamed(isCat, it2, oldName);
+      audit(isCat ? 'CATEGORY_UPDATED' : 'DEPARTMENT_UPDATED', oldName === it2.name ? it2.name : oldName + ' → ' + it2.name);
+      return ok(it2);
+    }
+    const n = Object.assign({ id: id() }, clean); list.push(n);
+    audit(isCat ? 'CATEGORY_ADDED' : 'DEPARTMENT_ADDED', n.name); return ok(n);
   }
 
   // tickets
@@ -1052,9 +1343,11 @@ async function handle(method, path, q, body, form) {
       checkVersion(t, body.version);
       if (!perms(t, u).canEdit) return deny();
       const s = t.summary, ch = [];
-      if (body.title && body.title !== s.title) { s.title = body.title; ch.push('title'); }
+      if (body.title && body.title.trim() !== s.title) { s.title = body.title.trim(); ch.push('title'); }
       const cat = db.meta.categories.find((c) => c.id === body.categoryId);
       if (cat && cat.name !== s.category) { ch.push(`category ${s.category} → ${cat.name}`); s.category = cat.name; s.categoryIcon = cat.icon; }
+      if (body.priority && PRIORITIES.indexOf(body.priority) < 0) bad('Choose a valid priority.');
+      if (body.title !== undefined && (typeof body.title !== 'string' || body.title.trim().length < 5 || body.title.trim().length > 150)) bad('Title must be 5 to 150 characters.');
       if (body.priority && body.priority !== s.priority) {
         ch.push(`priority ${nice(s.priority)} → ${nice(body.priority)}`); s.priority = body.priority;
         const pol = db.meta.sla.find((x) => x.priority === body.priority);
@@ -1075,11 +1368,12 @@ async function handle(method, path, q, body, form) {
  * Run one API request against the shared state.
  * Returns the response plus what changed so the caller can store it.
  */
-export async function run(state, logoLoader, { method, path, query, body, form, sid, ip }) {
+export async function run(state, logoLoader, { method, path, query, body, form, sid, ip, ua }) {
   db = state;
   db.sessions = db.sessions || {};
   if (!db.attempts || Array.isArray(db.attempts)) db.attempts = {};
-  req = { sid, ip: ip || 'unknown', newSid: undefined, logo: undefined, logoChanged: false, logoLoader };
+  if ((db.kbVersion || 1) < KB_VERSION) syncKb();
+  req = { sid, ip: ip || 'unknown', ua: ua || '', newSid: undefined, logo: undefined, logoChanged: false, logoLoader };
   let res;
   try {
     res = await handle(method, path, query, body, form);

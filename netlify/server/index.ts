@@ -83,6 +83,7 @@ export default async (request: Request, context: Context) => {
         form,
         sid,
         ip: context.ip,
+        ua: request.headers.get("user-agent") || "",
       });
       if (JSON.stringify(state) !== before) {
         await tx.update(appState).set({ data: state, updatedAt: new Date() }).where(eq(appState.key, "main"));

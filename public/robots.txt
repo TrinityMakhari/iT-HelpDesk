@@ -1,0 +1,11 @@
+# DoE IT Helpdesk
+# Public pages may be indexed. The logged-in system, the API and one-time links are kept out of search.
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /app.html
+Disallow: /print.html
+Disallow: /reset.html
+Disallow: /thank-you.html
+
+Sitemap: __SITE_URL__/sitemap.xml
